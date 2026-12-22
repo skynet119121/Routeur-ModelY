@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Restaurants a pied des bornes (OpenStreetMap, par Overpass) -> repas.json. Refait seulement si le fichier a plus de 6 jours.
-repas.json : {maj, r:[[lat, lon, nom, 0 restaurant | 1 restauration rapide, horaires OSM ou ""]]}"""
+repas.json : {maj, r:[[lat, lon, nom, 0 restaurant | 1 restauration rapide | 2 boulangerie, horaires OSM ou "", cuisine ou ""]]}"""
 import datetime, json, math, os, sys, time, urllib.parse, urllib.request
 D = sys.argv[1] if len(sys.argv) > 1 else '.'
 F = os.path.join(D, 'repas.json')
-RAYON, PAR = .4, 5
+RAYON = .4  # km a vol d'oiseau
 SERVEURS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter']
 now = datetime.datetime.now(datetime.timezone.utc)
 if os.path.exists(F) and '--force' not in sys.argv:
@@ -15,7 +15,7 @@ B = json.load(open(os.path.join(D, 'bornes.json')))['s']
 fini = time.time() + 1500
 
 def lire(s, o, n, e):
-    q = f'[out:json][timeout:120][bbox:{s},{o},{n},{e}];nwr[amenity~"^(restaurant|fast_food|food_court)$"][name];out center tags;'
+    q = f'[out:json][timeout:120][bbox:{s},{o},{n},{e}];(nwr[amenity~"^(restaurant|fast_food|food_court)$"][name];nwr[shop=bakery][name];);out center tags;'
     for t in range(6):
         if time.time() > fini: raise SystemExit('repas : trop long, ancien fichier garde')
         u = SERVEURS[t % len(SERVEURS)]
@@ -45,9 +45,10 @@ for ca in sorted({(a // 2 * 2, b // 2 * 2) for a, b in grille}):
                 for la, lo, e in G.get((int(x * 100) + a, int(y * 100) + b), []):
                     d = math.hypot((lo - x) * math.cos(math.radians(y)) * 111.32, (la - y) * 110.57)
                     if d <= RAYON: L.append((d - (.15 if e['tags'].get('opening_hours') else 0), la, lo, e))
-        for _, la, lo, e in sorted(L, key=lambda z: z[0])[:PAR]:
+        L.sort(key=lambda z: z[0]); resto = lambda z: z[3]['tags'].get('amenity') == 'restaurant'
+        for _, la, lo, e in [z for z in L if resto(z)][:4] + [z for z in L if not resto(z)][:4]:
             t = e['tags']; h = t.get('opening_hours', '')
-            R[e['type'], e['id']] = [round(la, 5), round(lo, 5), t['name'][:40], int(t['amenity'] != 'restaurant'), h if len(h) <= 160 else '']
+            R[e['type'], e['id']] = [round(la, 5), round(lo, 5), t['name'][:40], {'restaurant': 0}.get(t.get('amenity'), 1 if 'amenity' in t else 2), h if len(h) <= 160 else '', t.get('cuisine', '').split(';')[0][:20]]
     print(ca, len(E), 'lus,', len(R), 'gardes', flush=True); time.sleep(3)
 if len(R) < 3000: raise SystemExit(f'repas : seulement {len(R)}, ancien fichier garde')
 json.dump({'maj': now.isoformat(timespec='seconds'), 'r': [R[k] for k in sorted(R)]}, open(F, 'w'), ensure_ascii=False, separators=(',', ':'))

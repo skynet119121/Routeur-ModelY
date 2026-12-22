@@ -13,7 +13,7 @@ Site web qui planifie les trajets en France d'une Tesla Model Y Standard avec to
 
 - Trois options par trajet : plus rapide, moins cher, optimisé (prix, temps et fiabilité).
 - Bornes compatibles avec Tesla MultiPass. Une compatibilité non prouvée est signalée, jamais présentée comme sûre.
-- Chaque arrêt garde assez de batterie pour rejoindre une borne de secours. Si c'est impossible, avertir.
+- Chaque arrêt garde assez de batterie pour rejoindre un secours **sûr** et y arriver avec 8 % : critères dans `doutes` (page.js), choix dans `choixSecours` (moteur.js). Ne pas assouplir ces critères sans l'accord de l'utilisateur. Sinon, afficher « non garanti » et pourquoi.
 - Ne jamais inventer un prix, un état ou une fiabilité : afficher la source, ou « supposé », « non déclaré », « non mesurable ».
 - Doit rester lisible sur iPhone (390 px) et fonctionner dans Safari.
 
@@ -43,6 +43,7 @@ Site web qui planifie les trajets en France d'une Tesla Model Y Standard avec to
 - Tesla, Izivia et d'autres ne déclarent aucune panne : leur 100 % ne prouve rien.
 - Les durées d'OSRM sont trop longues sur autoroute et trop courtes en montagne : la fonction `facteur` les corrige, calée sur l'IGN et ABRP.
 - Safari lit mal les dates avec un espace : remplacer l'espace par « T ».
+- Adresses IGN : « Saint-Flour » renvoie d'abord un lieu-dit d'Ardèche. `cherche` fait passer les communes devant.
 - OSRM : 100 points au plus par matrice, environ une requête par seconde.
 - Open-Meteo refuse souvent les serveurs de Claude (erreur 429) : la météo réelle n'a pas été testée depuis ici.
 

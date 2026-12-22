@@ -33,6 +33,7 @@ def prix(t):
     if m:v.append(n(m[1]));ht=ht or len(m[1])>=6
     v=[x*(1.2 if ht else 1) for x in v];v=[round(x,2) for x in v if .2<=x<=.95]
     return max(v) if v else 0
+jour_nuit=lambda t:bool(re.search(r'24 ?/ ?7',t) or re.match(r'\s*(mo-su|mon-sun|lu-di) 00:00-(00:00|24:00|23:5\d)\s*$',t.lower()))
 now=dt.datetime.now(dt.timezone.utc);dyn={}
 for r in csv.DictReader(flux(3,'consolidation-nationale-irve-dynamique')):
     try:h=dt.datetime.fromisoformat(r['horodatage'].replace('Z','+00:00'))
@@ -51,10 +52,10 @@ for r in csv.DictReader(flux(2,'consolidation-transport-irve-statique')):
     # Electra, Ionity... se declarent a tort en acces reserve : on ne croit cette mention que pour les reseaux non recenses
     if 'réserv' in r['condition_acces'].lower() and reseau(r) not in CONNUS:continue
     if 'milence' in (r['nom_enseigne']+r['nom_operateur']).lower() or 'truck' in r['nom_enseigne'].lower():continue
-    n=reseau(r);s=st.setdefault((n,round(x,3),round(y,3)),dict(n=n,nom='',x=x,y=y,p=0,cb=0,eur=0,ids={}))
+    n=reseau(r);s=st.setdefault((n,round(x,3),round(y,3)),dict(n=n,nom='',x=x,y=y,p=0,cb=0,eur=0,h24=1,ids={}))
     i=r['id_pdc_itinerance'].strip()
     if i.lower() in('','non concerné'):i='?'+str(len(s['ids']))
-    s['nom']=s['nom'] or ' '.join(r['nom_station'].split())[:48];s['p']=max(s['p'],round(p));s['cb']=s['cb'] or vrai(r['paiement_cb']);s['eur']=max(s['eur'],prix(r['tarification']));s['ids'][i]=1
+    s['nom']=s['nom'] or ' '.join(r['nom_station'].split())[:48];s['p']=max(s['p'],round(p));s['cb']=s['cb'] or vrai(r['paiement_cb']);s['h24']=s['h24'] and jour_nuit(r['horaires']);s['eur']=max(s['eur'],prix(r['tarification']));s['ids'][i]=1
 if len(st)<8000:stop(f'base statique incomplete, {len(st)} stations')
 # doublons du meme reseau a moins de 150 m
 G=collections.defaultdict(list)
@@ -62,7 +63,7 @@ for s in sorted(st.values(),key=lambda s:-len(s['ids'])):
     c=(s['n'],int(s['x']*100),int(s['y']*100));d=lambda a:math.hypot((a['x']-s['x'])*78,(a['y']-s['y'])*111)
     v=next((a for i in(-1,0,1) for j in(-1,0,1) for a in G[(c[0],c[1]+i,c[2]+j)] if d(a)<.15),None)
     if v:
-        v['ids'].update(s['ids']);v['p']=max(v['p'],s['p']);v['cb']=v['cb'] or s['cb']
+        v['ids'].update(s['ids']);v['p']=max(v['p'],s['p']);v['cb']=v['cb'] or s['cb'];v['h24']=v['h24'] and s['h24']
     else:G[c].append(s)
 L=[s for v in G.values() for s in v]
 p=os.path.join(D,'historique.json');H=json.load(open(p,encoding='utf-8')) if os.path.exists(p) else {'depuis':now.date().isoformat(),'jours':0,'dernier':'','s':{}}
@@ -88,7 +89,7 @@ def ids(s):
 nets=[]
 for n in noms:
     ok,hs,oc,li=R[n];nets.append([n,MULTI.get(n,0),round(100*ok/(ok+hs),1) if hs and ok+hs>=20 else None,sum(1 for s in L if s['n']==n)])
-ligne=lambda s:[idx[s['n']],s['nom'],round(s['x'],4),round(s['y'],4),s['p'],len(s['ids']),int(bool(s['cb'])),s['eur'],s['jour'][0],s['jour'][1],*(round(v,1) for v in s['h']),ids(s)]
+ligne=lambda s:[idx[s['n']],s['nom'],round(s['x'],4),round(s['y'],4),s['p'],len(s['ids']),int(bool(s['cb'])),s['eur'],s['jour'][0],s['jour'][1],*(round(v,1) for v in s['h']),ids(s),int(bool(s['h24']))]
 H.update(jours=H['jours']+neuf,dernier=now.date().isoformat(),ok=sum(s['jour'][0] for s in L),s=N)
 pb={}
 for n in noms:

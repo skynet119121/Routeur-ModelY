@@ -1,6 +1,6 @@
 /* Moteur : energie, choix des bornes, calcul des arrets. Aucune dependance, aucun acces reseau. */
 (function(G){
-const CAP=57.475,MASSE=2150,CRR=.009,SCX=.61;
+const MARGE=8,CAP=57.475,MASSE=2150,CRR=.009,SCX=.61;
 const COURBE=[[0,154],[5,154],[10,148],[15,133],[20,123],[25,118],[30,115],[35,110],[40,102],[45,92],[50,82],[55,76],[60,68],[65,59],[70,53],[75,47],[80,42],[85,36],[90,28],[100,12]];
 const kw=s=>{for(let i=1;i<COURBE.length;i++)if(s<=COURBE[i][0]){const[a,p]=COURBE[i-1],[b,q]=COURBE[i];return p+(q-p)*(s-a)/(b-a)}return 12};
 const CT={};
@@ -47,8 +47,10 @@ function selection(C,L,max){
  if(C.length<=max)return C.sort((a,b)=>a.km-b.km);
  const nb=Math.max(4,Math.round(max/4)),B=Array.from({length:nb},()=>[]);
  for(const c of C)B[Math.min(nb-1,Math.floor(c.km/L*nb))].push(c);
- const cout=c=>c.d*2.6+Math.max(0,150-c.s.p)*.12+(100-c.s.fiab)*.5+(c.s.ok<2?12:c.s.ok<4?4:0)+c.s.eur*25+(c.s.multi<2?4:0);
+ const cout=c=>c.d*2.6+Math.max(0,150-c.s.p)*.12+(100-c.s.fiab)*.5+(c.s.ok<2?12:c.s.ok<4?4:0)+c.s.eur*25+(c.s.multi<2?4:0)+(c.s.sur?0:8);
  B.forEach(b=>b.sort((a,c)=>cout(a)-cout(c)));const R=[];
+ /* d'abord une station sure par troncon, pour les secours */
+ for(const b of B){const k=b.findIndex(c=>c.s.sur);if(k>=0&&R.length<max)R.push(...b.splice(k,1))}
  for(let r=0;R.length<max&&r<200;r++)for(const b of B)if(b[r]&&R.length<max)R.push(b[r]);
  return R.sort((a,b)=>a.km-b.km);
 }
@@ -59,8 +61,8 @@ function solve(M,P,mode){
  const lab=C.map(()=>({}));let best=null;
  /* station pleine au moment du calcul : attente probable si on y arrive bientot */
  const plein=(s,x)=>P.direct&&s.lib===0&&x<90?(mode==='prix'?.15:mode==='rapide'?10:10*W[1]):0;
- const mini=j=>Math.max(P.mini,P.secours?C[j].sec+3:0);
- const put=(j,soc,c,l)=>{const a=Math.floor(soc+1e-6);if(a<mini(j))return;const o=lab[j][a];if(!o||c<o.c)lab[j][a]={...l,c,a}};
+ const mini=j=>Math.max(P.mini,P.secours===2?C[j].sec+MARGE:P.secours?C[j].sec1+3:0);
+ const put=(j,soc,c,l)=>{const a=Math.floor(soc+1e-6);if(C[j].relais||a<mini(j))return;const o=lab[j][a];if(!o||c<o.c)lab[j][a]={...l,c,a}};
  const end=(soc,c,l)=>{if(soc+1e-6<P.fin)return;if(!best||c<best.c)best={...l,c,a:soc}};
  end(P.soc-pc(e(0,fin)),t(0,fin)*W[1],{t:t(0,fin),e:0,prev:null});
  for(let j=0;j<n;j++){const x=t(0,j+1);if(x<1e8)put(j,P.soc-pc(e(0,j+1)),x*W[1],{t:x,e:0,prev:null})}
@@ -90,8 +92,18 @@ function matrice(D,K,C,Q,etapes,opt){
   return memo[q]=v};
  /* trajet direct station -> station de secours, sans passer par le trace */
  const direct=(a,b)=>{const kk=(K[a][b]??1e9)/1000,t0=(D[a][b]??1e9)/60,tt=t0*facteur(kk/t0*60||50);if(kk>1e5)return 1e9;const dh=(alt(b)??0)-(alt(a)??0);return energie(kk,Math.max(30,Math.min(opt.vmax||130,kk/tt*60||50)),dh+8*kk*.3,opt.temp,opt.pluie)*cor};
- C.forEach((c,i)=>{c.sec=1e9;c.plan=null;C.forEach((o,j)=>{if(i===j||o.s.ok<1||dist([c.s.x,c.s.y],[o.s.x,o.s.y])<.05&&o.s.n===c.s.n)return;const v=direct(i+1,j+1)/CAP*100+(o.s.ok<2?1.5:0);if(v<c.sec){c.sec=v;c.plan={s:o.s,km:K[i+1][j+1]/1000,pct:v}}})});
+ /* secs : stations de secours a portee ; sec : batterie mini (%) vers une station sure hors du site ; sec1 : vers n'importe quelle autre */
+ C.forEach((c,i)=>{c.sec=c.sec1=1e9;c.secs=[];C.forEach((o,j)=>{if(i===j||o.s.ok<1||dist([c.s.x,c.s.y],[o.s.x,o.s.y])<.05&&o.s.n===c.s.n)return;const pct=direct(i+1,j+1)/CAP*100;if(pct>100)return;const t0=D[i+1][j+1]/60,km=K[i+1][j+1]/1000;if(pct<c.sec1)c.sec1=pct;if(o.s.sur&&km>=1&&pct<c.sec)c.sec=pct;c.secs.push({s:o.s,j,km,pct,min:t0>0?t0*facteur(km/t0*60):0})})});
  return{t,k,e,C,via:etapes,fin};
 }
-G.Moteur={CAP,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
+/* Secours d'un arret. plan : station sure, hors du site, qui fait perdre le moins de temps (route + charge + reste du trajet),
+   en y arrivant avec MARGE % ; a defaut une station non garantie avec 3 %. place : station sure sur le meme site. */
+function choixSecours(M,q,direct){
+ const c=M.C[q.i],reste=M.t(q.i+1,M.fin);
+ const choix=(L,marge)=>{let b=null;for(const o of L){if(q.a-o.pct<marge)continue;const s=o.s,a=Math.floor(q.a-o.pct),ct=table(s.p),d=Math.min(100,Math.max(q.d,a+5));
+  const perdu=o.min+ct[d]-ct[a]+5+M.t(o.j+1,M.fin)-reste+(100-s.fiab)*.5+(s.ok<2?8:s.ok<4?3:0)+(direct&&s.lib===0?15:0);
+  if(!b||perdu<b.perdu)b={...o,perdu,a}}return b};
+ const loin=c.secs.filter(o=>o.km>=1),sur=choix(loin.filter(o=>o.s.sur),MARGE);
+ return{plan:sur?{...sur,sur:1}:choix(loin,3)||choix(c.secs,3),place:choix(c.secs.filter(o=>o.km<1&&o.s.sur),3)}}
+G.Moteur={CAP,choixSecours,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
 })(typeof window==='undefined'?globalThis:window);

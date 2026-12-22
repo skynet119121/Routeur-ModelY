@@ -135,5 +135,27 @@ function choixSecours(M,q,direct){
   if(!b||perdu<b.perdu)b={...o,perdu,a}}return b};
  const loin=c.secs.filter(o=>o.km>=1),surs=loin.filter(o=>o.s.sur),sur=choix(surs.filter(o=>o.km<=PRES),MARGE,ALEA)||choix(surs,MARGE,ALEA);
  return{plan:sur?{...sur,sur:1}:choix(loin,3)||choix(c.secs,3),place:choix(c.secs.filter(o=>o.km<1&&o.s.sur),3)}}
-G.Moteur={CAP,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
+/* Peages : gares franchies dans l'ordre du trace, puis prix. Une gare ne compte que si le trace passe dessus (barriere : 25 m, sortie : 9 m).
+   Sortie : il faut aussi rouler a moins de 80 km/h (vit, m/s par segment), sinon le trace longe l'autoroute sans sortir.
+   Regle : barriere a prix fixe, sinon couple entree-sortie, sinon prix inconnu. Jamais de prix devine. */
+function peages(g,P,vit,quand){
+ if(!P.index)P.index=P.g.map((q,i)=>[i,Math.min(...q[2].map(p=>p[0])),Math.max(...q[2].map(p=>p[0])),Math.min(...q[2].map(p=>p[1])),Math.max(...q[2].map(p=>p[1]))]);
+ const K=[0];let a0=90,a1=-90,o0=180,o1=-180;for(let i=0;i<g.length;i++){if(i)K.push(K[i-1]+dist([g[i-1][1],g[i-1][0]],[g[i][1],g[i][0]]));a0=Math.min(a0,g[i][0]);a1=Math.max(a1,g[i][0]);o0=Math.min(o0,g[i][1]);o1=Math.max(o1,g[i][1])}
+ const pts=[];for(const[i,b,c,d,e]of P.index)if(c>a0-.01&&b<a1+.01&&e>o0-.01&&d<o1+.01)for(const p of P.g[i][2])pts.push([i,p[0],p[1],p[2]]);
+ const V=[],lent=vit&&vit.length===g.length-1?k=>{let m=1e3;for(let j=k-2;j<=k;j++)if(vit[j]>0)m=Math.min(m,vit[j]);return m<22.2}:()=>true,garde=c=>{if(c.d<(c.bar?.025:.009)&&(c.bar||lent(c.k)))V.push(c)};
+ for(const[i,la,lo,bar]of pts){const f=111.32*Math.cos(la*Math.PI/180);let c=null;
+  for(let k=1;k<g.length;k++){const p=g[k-1],q=g[k];if((p[0]<la-.004&&q[0]<la-.004)||(p[0]>la+.004&&q[0]>la+.004)||(p[1]<lo-.006&&q[1]<lo-.006)||(p[1]>lo+.006&&q[1]>lo+.006)){if(c){garde(c);c=null}continue}
+   const x=(p[1]-lo)*f,y=(p[0]-la)*110.57,dx=(q[1]-lo)*f-x,dy=(q[0]-la)*110.57-y,n=dx*dx+dy*dy,t=n?Math.max(0,Math.min(1,-(x*dx+y*dy)/n)):0,d=Math.hypot(x+t*dx,y+t*dy),km=K[k-1]+(K[k]-K[k-1])*t;
+   if(c&&d>.15){garde(c);c=null}
+   if(d<=.15&&(!c||d<c.d))c={i,d,km,bar,k}}
+  if(c)garde(c)}
+ V.sort((a,b)=>a.km-b.km);const G=[];for(const v of V){if(!v.bar&&V.some(b=>b.bar&&Math.abs(b.km-v.km)<.6))continue;const u=G[G.length-1];if(!u||u.i!==v.i||v.km-u.km>(v.bar?1.5:.25))G.push(v)}
+ const prix=(a,b)=>{if(a===b)return null;const L=P.p[Math.min(a,b)],m=Math.max(a,b);if(L)for(let k=0;k<L.length;k+=2)if(L[k]===m)return L[k+1]/10;return null},nom=i=>P.g[i][0],R=[];
+ for(let k=0;k<G.length;k++){const v=G[k],u=G[k+1],x=P.g[v.i],md=quand?(quand.getMonth()+1)*100+quand.getDate():0,fixe=x[4]&&md>=615&&md<=915?x[4]:x[3];let c;
+  if(fixe>=0){R.push({n:[nom(v.i)],r:P.g[v.i][1],km:v.km,e:fixe/10});continue}
+  if(u&&P.g[u.i][3]<0&&(c=prix(v.i,u.i))!=null){R.push({n:[nom(v.i),nom(u.i)],r:P.g[v.i][1],km:v.km,e:c});k++;continue}
+  const w=G[k-1];if(w&&!w.bar&&(c=prix(w.i,v.i))!=null){R.push({n:[nom(w.i),nom(v.i)],r:P.g[v.i][1],km:w.km,e:c});continue}
+  R.push({n:[nom(v.i)],r:P.g[v.i][1],km:v.km,e:null})}
+ return{L:R,e:Math.round(R.reduce((z,x)=>z+(x.e||0),0)*10)/10,inconnu:R.filter(x=>x.e==null)}}
+G.Moteur={CAP,peages,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
 })(typeof window==='undefined'?globalThis:window);

@@ -23,6 +23,7 @@ Site web qui planifie les trajets en France d'une Tesla Model Y Standard avec to
 - `index.html`, `page.js` : la page et la carte. `moteur.js` : énergie et choix des arrêts, sans accès réseau.
 - `bornes.json`, `historique.json` : produits par `outil/collecte.py`. Ne pas les modifier à la main.
 - `zones.json` : produit par `outil/zones.py` (radars fixes de vitesse, ministère de l'Intérieur).
+- `peages.json` : gares de péage et prix voiture 2026 (Vinci, APRR, AREA), à refaire chaque année après le 1er février avec `outil/peages/` (mode d'emploi dans `LISEZMOI.md`). Sanef et petites sociétés : prix inconnus, ne jamais les deviner.
 - `prix.json` : prix trouvés sur le web, avec source et date. `carte/` : Leaflet 1.9.4, ne pas modifier.
 - Pas d'étape de construction ni de dépendance à installer.
 
@@ -47,6 +48,7 @@ Site web qui planifie les trajets en France d'une Tesla Model Y Standard avec to
 - Safari lit mal les dates avec un espace : remplacer l'espace par « T ».
 - Adresses IGN : « Saint-Flour » renvoie d'abord un lieu-dit d'Ardèche. `cherche` fait passer les communes devant.
 - Base nationale : de vieilles fiches (Ionity 2023) portent les coordonnées d'une autre station, et Tesla déclare un code commune bidon (01234). `lieu` dans `collecte.py` écarte les positions contredites.
+- Péages : `peages` dans `moteur.js` ne compte une gare que si le tracé passe dessus (et ralentit, pour une sortie). Contrôle : Bordeaux → Marseille 63,50 €, Paris → Bordeaux 60,90 €, Lyon → Marseille 28,10 € (tarifs 2026). Le site de Sanef bloque les visites automatiques : ne pas contourner.
 - OSRM : 100 points au plus par matrice, environ une requête par seconde.
 - Trafic : TomTom Routing v1, clé personnelle saisie dans la page et gardée dans le navigateur (jamais dans le dépôt). Bison Futé écarté : sans les autoroutes à péage, et illisible depuis une page web.
 - Open-Meteo refuse souvent les serveurs de Claude (erreur 429) : la météo réelle n'a pas été testée depuis ici.

@@ -16,7 +16,7 @@ const dit=(t,b)=>{$('msg').textContent=t;$('msg').classList.toggle('bad',!!b)};
 /* une seconde tentative si la connexion est coupee ou si le service a un incident */
 const js=async(u,o,n=1)=>{let r;try{r=await fetch(u,{signal:AbortSignal.timeout(30000),...o});if(r.status>=500)throw Error(r.status)}catch(e){if(!n)throw e;await new Promise(z=>setTimeout(z,1500));return js(u,o,0)}if(!r.ok)throw Error(r.status);return r.json()};
 const local=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,16);
-Object.keys(F).forEach(k=>{$(k).value=S[k];$(k).addEventListener('input',()=>{S[k]=$(k).value;garde()})});
+Object.keys(F).forEach(k=>{if(!$(k))return;$(k).value=S[k];$(k).addEventListener('input',()=>{S[k]=$(k).value;garde()})});
 $('quand').value=local(new Date());
 
 /* adresses */

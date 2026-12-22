@@ -1,6 +1,7 @@
 /* Moteur : energie, choix des bornes, calcul des arrets. Aucune dependance, aucun acces reseau. */
 (function(G){
-const MARGE=8,CAP=57.475,MASSE=2150,CRR=.009,SCX=.61;
+/* secours sur : arriver avec MARGE % meme si la consommation depasse la prevision de 25 % ; PRES : km a ne pas depasser si possible */
+const MARGE=8,ALEA=1.25,PRES=30,CAP=57.475,MASSE=2150,CRR=.009,SCX=.61;
 const COURBE=[[0,154],[5,154],[10,148],[15,133],[20,123],[25,118],[30,115],[35,110],[40,102],[45,92],[50,82],[55,76],[60,68],[65,59],[70,53],[75,47],[80,42],[85,36],[90,28],[100,12]];
 const kw=s=>{for(let i=1;i<COURBE.length;i++)if(s<=COURBE[i][0]){const[a,p]=COURBE[i-1],[b,q]=COURBE[i];return p+(q-p)*(s-a)/(b-a)}return 12};
 const CT={};
@@ -92,18 +93,18 @@ function matrice(D,K,C,Q,etapes,opt){
   return memo[q]=v};
  /* trajet direct station -> station de secours, sans passer par le trace */
  const direct=(a,b)=>{const kk=(K[a][b]??1e9)/1000,t0=(D[a][b]??1e9)/60,tt=t0*facteur(kk/t0*60||50);if(kk>1e5)return 1e9;const dh=(alt(b)??0)-(alt(a)??0);return energie(kk,Math.max(30,Math.min(opt.vmax||130,kk/tt*60||50)),dh+8*kk*.3,opt.temp,opt.pluie)*cor};
- /* secs : stations de secours a portee ; sec : batterie mini (%) vers une station sure hors du site ; sec1 : vers n'importe quelle autre */
- C.forEach((c,i)=>{c.sec=c.sec1=1e9;c.secs=[];C.forEach((o,j)=>{if(i===j||o.s.ok<1||dist([c.s.x,c.s.y],[o.s.x,o.s.y])<.05&&o.s.n===c.s.n)return;const pct=direct(i+1,j+1)/CAP*100;if(pct>100)return;const t0=D[i+1][j+1]/60,km=K[i+1][j+1]/1000;if(pct<c.sec1)c.sec1=pct;if(o.s.sur&&km>=1&&pct<c.sec)c.sec=pct;c.secs.push({s:o.s,j,km,pct,min:t0>0?t0*facteur(km/t0*60):0})})});
+ /* secs : stations de secours a portee ; sec : batterie mini (%, alea compris) vers une station sure hors du site ; sec1 : vers n'importe quelle autre */
+ C.forEach((c,i)=>{c.sec=c.sec1=1e9;c.secs=[];C.forEach((o,j)=>{if(i===j||o.s.ok<1||dist([c.s.x,c.s.y],[o.s.x,o.s.y])<.05&&o.s.n===c.s.n)return;const pct=direct(i+1,j+1)/CAP*100;if(pct>100)return;const t0=D[i+1][j+1]/60,km=K[i+1][j+1]/1000;if(pct<c.sec1)c.sec1=pct;if(o.s.sur&&km>=1&&pct*ALEA<c.sec)c.sec=pct*ALEA;c.secs.push({s:o.s,j,km,pct,min:t0>0?t0*facteur(km/t0*60):0})})});
  return{t,k,e,C,via:etapes,fin};
 }
 /* Secours d'un arret. plan : station sure, hors du site, qui fait perdre le moins de temps (route + charge + reste du trajet),
    en y arrivant avec MARGE % ; a defaut une station non garantie avec 3 %. place : station sure sur le meme site. */
 function choixSecours(M,q,direct){
  const c=M.C[q.i],reste=M.t(q.i+1,M.fin);
- const choix=(L,marge)=>{let b=null;for(const o of L){if(q.a-o.pct<marge)continue;const s=o.s,a=Math.floor(q.a-o.pct),ct=table(s.p),d=Math.min(100,Math.max(q.d,a+5));
+ const choix=(L,marge,alea=1)=>{let b=null;for(const o of L){if(q.a-o.pct*alea<marge)continue;const s=o.s,a=Math.floor(q.a-o.pct),ct=table(s.p),d=Math.min(100,Math.max(q.d,a+5));
   const perdu=o.min+ct[d]-ct[a]+5+M.t(o.j+1,M.fin)-reste+(100-s.fiab)*.5+(s.ok<2?8:s.ok<4?3:0)+(direct&&s.lib===0?15:0);
   if(!b||perdu<b.perdu)b={...o,perdu,a}}return b};
- const loin=c.secs.filter(o=>o.km>=1),sur=choix(loin.filter(o=>o.s.sur),MARGE);
+ const loin=c.secs.filter(o=>o.km>=1),surs=loin.filter(o=>o.s.sur),sur=choix(surs.filter(o=>o.km<=PRES),MARGE,ALEA)||choix(surs,MARGE,ALEA);
  return{plan:sur?{...sur,sur:1}:choix(loin,3)||choix(c.secs,3),place:choix(c.secs.filter(o=>o.km<1&&o.s.sur),3)}}
 G.Moteur={CAP,choixSecours,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
 })(typeof window==='undefined'?globalThis:window);

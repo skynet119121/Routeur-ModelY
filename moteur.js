@@ -43,6 +43,10 @@ function poserMeteo(Q,E,vmax){
   p.min0=p.min;p.min+=plus}
  return plus;
 }
+/* Trafic : ajoute les minutes perdues. B : bouchons {a,b (km),min} ; reste : minutes reparties sur tout le trajet */
+function poserTrafic(Q,B,reste){
+ const L=Q[Q.length-1].km||1;for(const p of Q){let x=reste*p.km/L;for(const b of B)x+=b.min*(b.b>b.a?Math.max(0,Math.min(1,(p.km-b.a)/(b.b-b.a))):+(p.km>=b.a));p.min+=x}
+}
 /* Zones de danger traversees par un trace [[lat,lon],...]. Z : [lon,lat,limite,flou]. Longueur 4 km (voie rapide), 2 km (route) ou 0,3 km (ville).
    Le decalage empeche de deduire la position exacte. */
 function zones(g,Z){
@@ -131,5 +135,5 @@ function choixSecours(M,q,direct){
   if(!b||perdu<b.perdu)b={...o,perdu,a}}return b};
  const loin=c.secs.filter(o=>o.km>=1),surs=loin.filter(o=>o.s.sur),sur=choix(surs.filter(o=>o.km<=PRES),MARGE,ALEA)||choix(surs,MARGE,ALEA);
  return{plan:sur?{...sur,sur:1}:choix(loin,3)||choix(c.secs,3),place:choix(c.secs.filter(o=>o.km<1&&o.s.sur),3)}}
-G.Moteur={CAP,choixSecours,poserMeteo,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
+G.Moteur={CAP,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
 })(typeof window==='undefined'?globalThis:window);

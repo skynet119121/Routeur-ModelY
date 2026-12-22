@@ -48,6 +48,7 @@ Site web qui planifie les trajets en France d'une Tesla Model Y Standard avec to
 - Adresses IGN : « Saint-Flour » renvoie d'abord un lieu-dit d'Ardèche. `cherche` fait passer les communes devant.
 - Base nationale : de vieilles fiches (Ionity 2023) portent les coordonnées d'une autre station, et Tesla déclare un code commune bidon (01234). `lieu` dans `collecte.py` écarte les positions contredites.
 - OSRM : 100 points au plus par matrice, environ une requête par seconde.
+- Trafic : TomTom Routing v1, clé personnelle saisie dans la page et gardée dans le navigateur (jamais dans le dépôt). Bison Futé écarté : sans les autoroutes à péage, et illisible depuis une page web.
 - Open-Meteo refuse souvent les serveurs de Claude (erreur 429) : la météo réelle n'a pas été testée depuis ici.
 
 ## Vie privée

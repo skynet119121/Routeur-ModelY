@@ -8,10 +8,10 @@ const CT={};
 function table(p){if(CT[p])return CT[p];const a=[0];for(let s=0;s<100;s++)a.push(a[s]+CAP/100/Math.min(p*.95,kw(s+.5))*60);return CT[p]=a}
 const dist=(a,b)=>{const c=Math.cos((a[1]+b[1])*Math.PI/360);return Math.hypot((a[0]-b[0])*111.32*c,(a[1]-b[1])*110.57)};
 const aux=T=>.4+(T<20?.075*(20-T):.05*(T-20));
-/* kWh pour km kilometres a v km/h avec dh metres de denivele, a T degres */
-function energie(km,v,dh,T,pluie){
- if(!(km>0))return 0;const m=v/3.6,rho=353/(273+T);
- const f=MASSE*9.81*CRR*(pluie?1.12:1)+.5*rho*SCX*m*m,e=(f*km*1000+MASSE*9.81*dh)/3.6e6;
+/* kWh pour km kilometres a v km/h avec dh metres de denivele, a T degres ; vent de face en km/h (negatif : dans le dos) */
+function energie(km,v,dh,T,pluie,vent=0){
+ if(!(km>0))return 0;const m=v/3.6,rho=353/(273+T),w=m+vent/3.6;
+ const f=MASSE*9.81*CRR*(pluie?1.12:1)+.5*rho*SCX*w*Math.abs(w),e=(f*km*1000+MASSE*9.81*dh)/3.6e6;
  return(e>0?e/.9:e*.7)+aux(T)*km/v;
 }
 /* Temps OSRM -> temps reel selon la vitesse : cale sur l'IGN (montagne) et ABRP (autoroute), ecart max 7 % sur 8 trajets */
@@ -30,9 +30,34 @@ function profil(route,opt){
 function chargerEnergie(Q,opt){
  let e=0;Q[0].kwh=0;const k=1+(opt.corr||0)/100;
  for(let i=1;i<Q.length;i++){const a=Q[i-1],b=Q[i],d=b.km-a.km,t=b.min-a.min;let v=t>0?d/t*60:50;v=Math.max(15,Math.min(opt.vmax||130,v));
-  e+=energie(d,v,(b.h??0)-(a.h??0),opt.temp,opt.pluie)*k;b.kwh=e}
+  e+=energie(d,v,(b.h??0)-(a.h??0),b.mt?b.mt.t:opt.temp,b.mt?b.mt.pluie>=.2:opt.pluie,b.face||0)*k;b.kwh=e}
  return Q;
 }
+/* Meteo le long du trajet. E : releves {km,t,pluie,vent,dir}. Pose sur chaque point le releve le plus proche et le vent de face
+   (vent mesure a 10 m, reduit a 70 % a hauteur de voiture : hypothese), et limite a 110 km/h les portions rapides sous la pluie. */
+function poserMeteo(Q,E,vmax){
+ let j=0,plus=0;for(let i=0;i<Q.length;i++){const p=Q[i];while(j<E.length-1&&Math.abs(E[j+1].km-p.km)<=Math.abs(E[j].km-p.km))j++;p.mt=E[j];
+  if(i){const a=Q[i-1],o=a.min0??a.min,dt=p.min-o,d=p.km-a.km,cap=Math.atan2((p.x-a.x)*Math.cos(p.y*Math.PI/180),p.y-a.y);
+   p.face=.7*E[j].vent*Math.cos(E[j].dir*Math.PI/180-cap);
+   if(E[j].pluie>=.2&&dt>0&&vmax>110&&d/dt*60>110)plus+=d/110*60-dt}
+  p.min0=p.min;p.min+=plus}
+ return plus;
+}
+/* Zones de danger traversees par un trace [[lat,lon],...]. Z : [lon,lat,limite,flou]. Longueur 4 km (voie rapide), 2 km (route) ou 0,3 km (ville).
+   Le decalage empeche de deduire la position exacte. */
+function zones(g,Z){
+ const S=[],G=new Map(),c=.02;let km=0;const cle=(x,y)=>Math.floor(x/c)+','+Math.floor(y/c);
+ for(let i=1;i<g.length;i++){const a=[g[i-1][1],g[i-1][0]],b=[g[i][1],g[i][0]],d=dist(a,b),n=Math.max(1,Math.ceil(d/.7));
+  for(let q=0;q<n;q++){const u=[a[0]+(b[0]-a[0])*q/n,a[1]+(b[1]-a[1])*q/n],v=[a[0]+(b[0]-a[0])*(q+1)/n,a[1]+(b[1]-a[1])*(q+1)/n],k=cle(u[0],u[1]);S.push([u,v,km+d*q/n,d/n]);G.has(k)?G.get(k).push(S.length-1):G.set(k,[S.length-1])}
+  km+=d}
+ const R=[];for(const[x,y,l,flou]of Z){let bd=1e9,bk=0;const cx=Math.floor(x/c),cy=Math.floor(y/c);
+  for(let a=-1;a<2;a++)for(let b=-1;b<2;b++)for(const i of G.get((cx+a)+','+(cy+b))||[]){const[u,v,k0,L]=S[i],f=Math.cos(y*Math.PI/180),vx=(v[0]-u[0])*f,vy=v[1]-u[1],n2=vx*vx+vy*vy,t=n2?Math.max(0,Math.min(1,((x-u[0])*f*vx+(y-u[1])*vy)/n2)):0,d=dist([x,y],[u[0]+(v[0]-u[0])*t,u[1]+(v[1]-u[1])*t]);if(d<bd){bd=d;bk=k0+t*L}}
+  if(bd<=(flou?.09:.045)){const L=l>=110?4:l&&l<=50?.3:2,h=Math.sin(x*1234.5+y*987.6)*4375.5,dec=((h-Math.floor(h))-.5)*.7*L;R.push([Math.max(0,bk+dec-L/2),Math.min(km,bk+dec+L/2),l])}}
+ R.sort((a,b)=>a[0]-b[0]);const O=[];for(const r of R){const p=O[O.length-1];if(p&&r[0]<=p[1]){p[1]=Math.max(p[1],r[1]);if(p[2]!==r[2])p[2]=0}else O.push(r)}
+ return O;
+}
+/* Portion d'un trace entre deux kilometres */
+function portion(g,a,b){const o=[];let km=0;const pt=(p,q,t)=>[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];for(let i=1;i<g.length&&km<=b;i++){const p=g[i-1],q=g[i],d=dist([p[1],p[0]],[q[1],q[0]]);if(d&&km+d>=a){if(!o.length)o.push(pt(p,q,Math.max(0,(a-km)/d)));o.push(pt(p,q,Math.min(1,(b-km)/d)))}km+=d}return o}
 /* Stations a moins de R km du trace, avec leur position sur le trajet */
 function corridor(S,Q,R){
  const g=new Map(),c=.1,key=(x,y)=>Math.floor(x/c)+','+Math.floor(y/c);
@@ -106,5 +131,5 @@ function choixSecours(M,q,direct){
   if(!b||perdu<b.perdu)b={...o,perdu,a}}return b};
  const loin=c.secs.filter(o=>o.km>=1),surs=loin.filter(o=>o.s.sur),sur=choix(surs.filter(o=>o.km<=PRES),MARGE,ALEA)||choix(surs,MARGE,ALEA);
  return{plan:sur?{...sur,sur:1}:choix(loin,3)||choix(c.secs,3),place:choix(c.secs.filter(o=>o.km<1&&o.s.sur),3)}}
-G.Moteur={CAP,choixSecours,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
+G.Moteur={CAP,choixSecours,poserMeteo,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
 })(typeof window==='undefined'?globalThis:window);

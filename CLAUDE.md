@@ -15,12 +15,14 @@ Site web qui planifie les trajets en France d'une Tesla Model Y Standard avec to
 - Bornes compatibles avec Tesla MultiPass. Une compatibilité non prouvée est signalée, jamais présentée comme sûre.
 - Chaque arrêt garde assez de batterie pour rejoindre un secours **sûr** et y arriver avec 8 %, même en consommant 25 % de plus que prévu, à moins de 30 km si possible : critères dans `doutes` (page.js), choix dans `choixSecours` (moteur.js). Ne pas assouplir ces critères sans l'accord de l'utilisateur. Sinon, afficher « non garanti » et pourquoi.
 - Ne jamais inventer un prix, un état ou une fiabilité : afficher la source, ou « supposé », « non déclaré », « non mesurable ».
+- Contrôles de vitesse : afficher seulement des « zones de danger » (4 km voie rapide, 2 km route, 300 m ville, décalées au hasard), jamais la position d'un radar. Prudence liée à l'article R413-15 du Code de la route.
 - Doit rester lisible sur iPhone (390 px) et fonctionner dans Safari.
 
 ## Fichiers
 
 - `index.html`, `page.js` : la page et la carte. `moteur.js` : énergie et choix des arrêts, sans accès réseau.
 - `bornes.json`, `historique.json` : produits par `outil/collecte.py`. Ne pas les modifier à la main.
+- `zones.json` : produit par `outil/zones.py` (radars fixes de vitesse, ministère de l'Intérieur).
 - `prix.json` : prix trouvés sur le web, avec source et date. `carte/` : Leaflet 1.9.4, ne pas modifier.
 - Pas d'étape de construction ni de dépendance à installer.
 

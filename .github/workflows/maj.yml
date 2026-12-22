@@ -20,12 +20,13 @@ jobs:
         if: github.event_name != 'push'
         continue-on-error: true
         run: |
+          python3 -I outil/zones.py . || true
           python3 -I outil/collecte.py .
           git config user.name "releve-automatique"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add bornes.json historique.json
+          git add bornes.json historique.json zones.json
           git diff --cached --quiet || { git commit -m "Relevé automatique des bornes" && git push; }
-      - run: mkdir site && cp -r index.html moteur.js page.js bornes.json prix.json carte site/
+      - run: mkdir site && cp -r index.html moteur.js page.js bornes.json prix.json zones.json carte site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

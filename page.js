@@ -50,7 +50,13 @@ const doutes=(s,pres)=>[s.p<100&&'moins de 100 kW',s.muet?'état non déclaré':
 const admis=(s,niv)=>!S.off[s.n]&&!S.non[s.cle]&&(S.oui[s.cle]||s.multi>=niv||niv===0&&s.cb);
 
 async function altitudes(P){const out=[];for(let i=0;i<P.length;i+=1500){const q=P.slice(i,i+1500);const r=await js(GEO+'/altimetrie/1.0/calcul/alti/rest/elevation.json',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lon:q.map(p=>p.x.toFixed(5)).join('|'),lat:q.map(p=>p.y.toFixed(5)).join('|'),resource:'ign_rge_alti_wld',delimiter:'|',zonly:'true'})});out.push(...r.elevations)}return out.map(z=>typeof z==='object'?z.z:z).map(z=>z>-50&&z<4900?z:null)}
-async function meteo(p,d){const j=local(d).slice(0,10),r=await js(`https://api.open-meteo.com/v1/forecast?latitude=${p.y.toFixed(3)}&longitude=${p.x.toFixed(3)}&hourly=temperature_2m,precipitation&timezone=Europe%2FParis&start_date=${j}&end_date=${j}`);const h=d.getHours();if(r.hourly.temperature_2m[h]==null)throw 0;return{t:r.hourly.temperature_2m[h],pluie:r.hourly.precipitation[h]>.2}}
+/* prevision en plusieurs points du trajet, a l'heure de passage estimee (15 % de marge pour les arrets) */
+async function meteo(Q,quand){const T=Q[Q.length-1],n=Math.min(24,Math.max(3,Math.ceil(T.km/30))),E=[];for(let k=0,i=0;k<n;k++){const km=T.km*(k+.5)/n;while(Q[i].km<km)i++;E.push({km:Q[i].km,p:Q[i],q:new Date(+quand+Q[i].min*1.15*6e4)})}
+ const j=d=>local(d).slice(0,10),r=await js(`https://api.open-meteo.com/v1/forecast?latitude=${E.map(e=>e.p.y.toFixed(3))}&longitude=${E.map(e=>e.p.x.toFixed(3))}&hourly=temperature_2m,precipitation,snowfall,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,weather_code&timezone=Europe%2FParis&start_date=${j(E[0].q)}&end_date=${j(E[n-1].q)}`),L=[].concat(r);
+ E.forEach((e,k)=>{const h=L[k].hourly,i=h.time.indexOf(local(e.q).slice(0,13)+':00'),v=c=>h[c]?.[i];if(i<0||v('temperature_2m')==null)throw 0;Object.assign(e,{t:v('temperature_2m'),pluie:v('precipitation')||0,neige:v('snowfall')||0,vent:v('wind_speed_10m')||0,dir:v('wind_direction_10m')||0,raf:v('wind_gusts_10m')||0,vis:v('visibility')??1e5,code:v('weather_code')||0})});return E}
+const RISQUES=[['Neige',m=>m.neige>0||[71,73,75,77,85,86].includes(m.code)],['Risque de verglas',m=>[56,57,66,67].includes(m.code)||m.t<=2&&m.pluie>=.1&&!m.neige],['Orage',m=>m.code>=95],['Forte pluie',m=>m.pluie>=4],['Brouillard',m=>m.vis<1000||[45,48].includes(m.code)],['Vent fort',m=>m.raf>=70]];
+/* regroupe les releves voisins qui presentent le meme risque */
+function risques(E,L){const o=[],d=L/E.length/2;for(const[n,f]of RISQUES){let c=null;for(const e of E){if(f(e)){if(!c)o.push(c={n,a:e.km-d,q:e.q,raf:0});c.b=e.km+d;c.raf=Math.max(c.raf,e.raf)}else c=null}}return o.sort((x,y)=>x.a-y.a).map(c=>`${c.n}${c.n==='Vent fort'?` (rafales à ${fr(c.raf)} km/h)`:''} : du km ${fr(Math.max(0,c.a))} au km ${fr(Math.min(L,c.b))}, vers ${c.q.getHours()} h`)}
 
 let DER=null;
 $('f').addEventListener('submit',e=>{e.preventDefault();calcule()});
@@ -63,10 +69,10 @@ async function calcule(){
   dit('Calcul de la route, du relief et de la météo…');const pl=direct().catch(()=>null);
   const pts=[A,V,Z].filter(Boolean),r=await js(`${OSRM}/route/v1/driving/${pts.map(p=>p.x.toFixed(5)+','+p.y.toFixed(5)).join(';')}?overview=full&geometries=geojson&annotations=duration,distance`);if(r.code!=='Ok')throw Error('route');
   const Q=M.profil(r.routes[0]),T=Q[Q.length-1];
-  const[z,me]=await Promise.all([altitudes(Q).catch(()=>null),S.temp.trim()?{t:num(S.temp)}:meteo(Q[Q.length>>1],new Date(+quand+T.min*3e4)).catch(()=>null)]);
+  const[z,me]=await Promise.all([altitudes(Q).catch(()=>null),meteo(Q,quand).catch(()=>null)]);
   if(z)Q.forEach((p,i)=>p.h=z[i]??Q[i-1]?.h??0);else notes.push('Relief indisponible : consommation sous-estimée en montagne.');
-  const tm=me&&isFinite(me.t)?me.t:10;if(!me||!isFinite(me.t))notes.push('Météo indisponible : 10 °C supposés.');
-  const opt={temp:tm,pluie:me?.pluie,vmax:P.vmax,corr:P.corr};M.chargerEnergie(Q,opt);
+  const fix=S.temp.trim()?num(S.temp):NaN;let tm=10,al=[],perdu=0;if(me){if(isFinite(fix))me.forEach(m=>m.t=fix);tm=me.reduce((s,m)=>s+m.t,0)/me.length;al=risques(me,T.km);perdu=M.poserMeteo(Q,me,P.vmax)}else{if(isFinite(fix))tm=fix;notes.push(`Météo indisponible${quand-Date.now()>13e8?' à cette date':''} : ${fr(tm)} °C sans vent ni pluie supposés, aucun avertissement possible.`)}
+  const opt={temp:tm,pluie:me?me.filter(m=>m.pluie>=.2).length>me.length/2:false,vmax:P.vmax,corr:P.corr};M.chargerEnergie(Q,opt);
   const et=V?[Q.filter((p,i)=>p.via&&i<Q.length-1)[0]].filter(Boolean):[];
   dit('Lecture de l\'état des bornes en direct…');const m=await pl;if(!m)notes.push(`État en direct indisponible : relevé du ${new Date(B.maj).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'})}.`);
   dit('Choix des arrêts…');const niv=+S.niv;let R=null,cfg=null,X=null;
@@ -81,14 +87,15 @@ async function calcule(){
    if(R)break}
   if(!R){dit(niv>0?'Aucun trajet sûr avec ces bornes. Accepte plus de bornes (menu « Bornes acceptées ») ou pars avec plus de batterie.':'Aucun trajet possible, même avec les bornes à carte bancaire. Pars avec plus de batterie ou ajoute une étape.',1);return}
   
-  R.forEach(([,o])=>o.stops.forEach(q=>{q.km=X.C[q.i].km;const z=M.choixSecours(X,q,pres);q.plan=z.plan;q.place=z.place;if(q.plan)q.plan.arriere=X.C[q.plan.j].km<q.km-1.5}));if(R.some(([,o])=>o.stops.some(q=>!q.plan?.sur)))notes.unshift('Attention : au moins un arrêt n\'a pas de secours sûr à portée. Pars plus chargé, accepte plus de bornes ou ajoute une étape.');DER={pres,C:X.C,X,R,Q,T,Z,A,V,quand,tm,opt,bons,notes};$('res').hidden=false;montre();dit('');$('res').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+  R.forEach(([,o])=>o.stops.forEach(q=>{q.km=X.C[q.i].km;const z=M.choixSecours(X,q,pres);q.plan=z.plan;q.place=z.place;if(q.plan)q.plan.arriere=X.C[q.plan.j].km<q.km-1.5}));if(R.some(([,o])=>o.stops.some(q=>!q.plan?.sur)))notes.unshift('Attention : au moins un arrêt n\'a pas de secours sûr à portée. Pars plus chargé, accepte plus de bornes ou ajoute une étape.');DER={me,al,perdu,trace:r.routes[0].geometry.coordinates.map(c=>[c[1],c[0]]),pres,C:X.C,X,R,Q,T,Z,A,V,quand,tm,opt,bons,notes};$('res').hidden=false;montre();dit('');$('res').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
  }catch(e){dit(String(e.message).startsWith('adresse:')?`Adresse introuvable : ${e.message.slice(8)}.`:'Un service de calcul ne répond pas. Vérifie ta connexion et réessaie dans une minute.',1);console.warn(e)}
  finally{encours=0;$('go').disabled=false}
 }
 const carte=s=>`https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${s.y},${s.x}`,titre=s=>`<b>${esc(s.n==='Tesla'?'Tesla '+s.nom.replace(', France',''):s.n)}</b>`;
-function montre(){const{R,Q,T,Z,quand,tm,opt,bons,notes}=DER,h=m=>new Date(+quand+m*6e4).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}).replace(':',' h ');
+function montre(){const{R,Q,T,Z,quand,tm,bons,notes,me,al,perdu}=DER,h=m=>new Date(+quand+m*6e4).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}).replace(':',' h ');
  $('titre').textContent=`${fr(T.km)} km, ${hm(T.min)} de route`;
- $('info').innerHTML=`Consommation prévue ${fr(T.kwh/T.km*100,1)} kWh/100 km, ${fr(tm)} °C${opt.pluie?', pluie':''}.${notes.map(n=>`<br><span class="warn">${esc(n)}</span>`).join('')}`;
+ $('info').innerHTML=`Consommation prévue ${fr(T.kwh/T.km*100,1)} kWh/100 km, ${fr(tm)} °C en moyenne${me?`, de ${fr(Math.min(...me.map(m=>m.t)))} à ${fr(Math.max(...me.map(m=>m.t)))} °C${me.some(m=>m.pluie>=.2)?', pluie par endroits':', sans pluie'}`:''}.${notes.map(n=>`<br><span class="warn">${esc(n)}</span>`).join('')}`;
+ $('meteo').innerHTML=me?`<h3>Météo sur la route</h3>${al.length?`<ul>${al.map(a=>`<li class="warn">${a}</li>`).join('')}</ul>`:'<p>Aucun risque prévu aux heures où tu passes.</p>'}${perdu>=1?`<p>Pluie sur voie rapide : 110 km/h comptés au lieu de ${fr(num(S.vmax))}, soit ${fr(perdu)} min de plus.</p>`:''}<p class="muted">Prévision, pas une garantie. En cas de neige ou de verglas, regarde <a href="https://vigilance.meteofrance.fr">la vigilance Météo-France</a>.</p>`:'';
  const H=Q.map(p=>p.h??0),lo=Math.min(...H),hi=Math.max(...H,lo+200),px=k=>k/T.km*1000,py=z=>100-(z-lo)/(hi-lo)*80;const best=R[2][1];
  $('prof').setAttribute('viewBox','0 0 1000 120');$('prof').setAttribute('preserveAspectRatio','none');
  $('prof').innerHTML=`<path d="M0,120 L${Q.map((p,i)=>px(p.km).toFixed(1)+','+py(H[i]).toFixed(1)).join(' L')} L1000,120Z" fill="var(--panel)" stroke="var(--line)" vector-effect="non-scaling-stroke"/>${best.stops.map(q=>`<rect x="${px(q.km)-3}" y="0" width="6" height="120" fill="#0a4da3"/><rect x="${px(q.km)-1.5}" y="0" width="3" height="120" fill="#ffd200"/>`).join('')}`;
@@ -98,6 +105,12 @@ function montre(){const{R,Q,T,Z,quand,tm,opt,bons,notes}=DER,h=m=>new Date(+quan
  $('dest').innerHTML=pr&&pr[0]<60?`Borne rapide la plus proche de l'arrivée : <b>${esc(pr[1].n)}</b>, ${esc(pr[1].nom.replace(', France',''))}, à ${fr(pr[0])} km à vol d'oiseau.`:'<span class="warn">Aucune borne rapide acceptée à moins de 60 km de l\'arrivée. Garde assez de batterie pour repartir.</span>';
  trace(2);
 }
+
+/* zones de danger du trajet affiche */
+let ZD=null;const pretZ=js('zones.json').then(z=>ZD=z).catch(()=>{});
+function danger(g,couche,me){pretZ.then(()=>{if(me!==tour)return;if(!ZD){$('zones').innerHTML='<p class="warn">Zones de danger indisponibles.</p>';return}const L=M.zones(g,ZD.z),lim=z=>z[2]?`, limite ${z[2]} km/h`:'';
+ for(const z of L)L_.polyline(M.portion(g,z[0],z[1]),{color:'#ffb300',weight:9,opacity:.95,lineCap:'butt',className:'zone'}).bindPopup(`<b>Zone de danger</b><br>Contrôle de vitesse possible${lim(z)}`).addTo(couche);
+ $('zones').innerHTML=`<h3>${L.length?`${L.length} zone${L.length>1?'s':''} de danger sur ce trajet`:'Aucune zone de danger connue sur ce trajet'}</h3><p>Contrôle de vitesse possible, dans ton sens ou en face. Les contrôles mobiles ne sont pas connus.</p>${L.length?`<details><summary>Voir la liste</summary><ul>${L.map(z=>`<li>Km ${fr(z[0],z[1]-z[0]<1?1:0)} à ${fr(z[1],z[1]-z[0]<1?1:0)}${lim(z)}</li>`).join('')}</ul></details>`:''}`})}
 
 /* carte : fond IGN, trace passant par les bornes de l'option choisie */
 let MAP=null,COUCHE=null,FOND=null,tour=0;
@@ -111,7 +124,7 @@ const secours=q=>q.sec||(q.sec=file=file.then(async()=>{const a=q.s,b=q.plan.s;t
 async function voirSecours(i,k){const q=DER.R[i][1].stops[k];trace(i);const me=tour;$('choix').scrollIntoView({block:'start'});const r=await secours(q);if(me===tour)MAP.fitBounds(L_.latLngBounds(r.g),{padding:[50,50],maxZoom:16,animate:false})}
 async function trace(i){
  if(!L_){$('carte').textContent='La carte n\'a pas pu être chargée.';return}
- const me=++tour,{R,Q,C,A,V,Z,quand,bons}=DER,o=R[i][1],h=m=>new Date(+quand+m*6e4).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}).replace(':',' h ');
+ const me=++tour,{R,Q,C,A,V,Z,quand}=DER,o=R[i][1],h=m=>new Date(+quand+m*6e4).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}).replace(':',' h ');
  $('choix').innerHTML=R.map(([l,x],k)=>`<button type="button" aria-pressed="${k===i}" data-o="${k}">${l}<small>${hm(x.t)}, ${eur(x.e)}</small></button>`).join('');
  if(!MAP){MAP=L_.map('carte',{zoomControl:true});L_.tileLayer('https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',{minZoom:5,maxZoom:18,attribution:'© IGN, routes © OpenStreetMap'}).on('tileerror',e=>{const i=e.tile,n=+(i.dataset.n||0);if(n<3){i.dataset.n=n+1;setTimeout(()=>{i.src=i.src.split('&essai=')[0]+'&essai='+(n+1)},700*(n+1))}}).addTo(MAP);MAP.attributionControl.setPrefix('')}
  COUCHE?.remove();COUCHE=L_.layerGroup().addTo(MAP);MAP.invalidateSize();
@@ -125,7 +138,9 @@ async function trace(i){
  /* trajets de secours en rouge */
  const dessus=COUCHE;o.stops.forEach((q,k)=>{if(q.plan)secours(q).then(r=>{if(me!==tour)return;L_.polyline(r.g,{color:'#fff',weight:9,opacity:.9,interactive:false}).addTo(dessus);L_.polyline(r.g,{color:'#d01818',weight:5,dashArray:r.droit?'8 8':null,className:'rouge'}).bindPopup(`<b>Secours de l'arrêt ${k+1}</b><br>${esc(q.plan.s.n)}, ${loin(q.plan)}<br>${q.plan.sur?'Sûr':'Non garanti'}, ${q.plan.s.p} kW, tu y arrives avec ${q.plan.a} %${r.droit?'<br>Tracé routier indisponible : ligne droite':''}`).addTo(dessus)})});
  /* detours reels vers les bornes */
- if(o.stops.length)try{const kv=V?Q.find((p,k)=>p.via&&k<Q.length-1)?.km:null,E=[...o.stops.map(q=>[q.km,q.s]),...(V?[[kv,V]]:[])].sort((a,b)=>a[0]-b[0]).map(x=>x[1]);const g=o.geo||(o.geo=(await js(`${OSRM}/route/v1/driving/${[A,...E,Z].map(p=>p.x.toFixed(5)+','+p.y.toFixed(5)).join(';')}?overview=full&geometries=geojson`)).routes[0].geometry.coordinates.map(c=>[c[1],c[0]]));if(me===tour){fond.setLatLngs(g);ligne.setLatLngs(g)}}catch{}
+ let final=DER.trace;$('zones').innerHTML='';
+ if(o.stops.length)try{const kv=V?Q.find((p,k)=>p.via&&k<Q.length-1)?.km:null,E=[...o.stops.map(q=>[q.km,q.s]),...(V?[[kv,V]]:[])].sort((a,b)=>a[0]-b[0]).map(x=>x[1]);const g=o.geo||(o.geo=(await js(`${OSRM}/route/v1/driving/${[A,...E,Z].map(p=>p.x.toFixed(5)+','+p.y.toFixed(5)).join(';')}?overview=full&geometries=geojson`)).routes[0].geometry.coordinates.map(c=>[c[1],c[0]]));final=g;if(me===tour){fond.setLatLngs(g);ligne.setLatLngs(g)}}catch{}
+ if(me===tour)danger(final,dessus,me);
 }
 $('choix').addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(b)trace(+b.dataset.o)});
 for(const z of[$('opts'),$('carte')])z.addEventListener('click',e=>{const d=e.target.dataset;if(d.sec){voirSecours(...d.sec.split(',').map(Number));return}if(d.vue){trace(+d.vue);$('choix').scrollIntoView({block:'start'});return}if(d.non)S.non[d.non]=1;else if(d.oui)S.oui[d.oui]=1;else return;garde();perso();calcule()});

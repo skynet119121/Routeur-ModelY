@@ -25,7 +25,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add bornes.json historique.json
           git diff --cached --quiet || { git commit -m "Relevé automatique des bornes" && git push; }
-      - run: mkdir site && cp index.html moteur.js page.js bornes.json prix.json site/
+      - run: mkdir site && cp -r index.html moteur.js page.js bornes.json prix.json carte site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

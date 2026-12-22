@@ -21,8 +21,17 @@ def reseau(r):
     if re.match(r'r3\b',q):return 'R3'
     return ' '.join((r['nom_enseigne'] or r['nom_operateur']).split())[:28] or 'Réseau inconnu'
 def prix(t):
-    m=re.findall(r'(?<![\d.,])(0[.,]\d{2,3})\s*(?:€|eur|euros?)?\s*(?:ttc)?\s*(?:/|par|le)?\s*kwh',(t or '').lower())
-    v=[float(x.replace(',','.')) for x in m];v=[x for x in v if .2<=x<=.95]
+    """Prix TTC en euros par kWh lu dans le champ libre 'tarification', 0 si rien de sur.
+    Les textes 'par défaut : 0.4667€' et '0.4916' sont hors taxes : +20 % tombe juste au centime."""
+    t=' '.join((t or '').lower().split())
+    if not t or t.startswith('http'):return 0
+    n=lambda x:float(x.replace(',','.'));ht='par défaut' in t or bool(re.match(r'entre \d\d:\d\d',t)) or bool(re.search(r'kwh ?ht\b|\bht ?/',t))
+    v=[int(x)/100 for x in re.findall(r'(\d{2}) ?cts? ?/ ?kwh',t)]
+    v+=[n(x) for x in re.findall(r'"energyprice":(\d?\.\d+)',t)]+[n(x) for x in re.findall(r'price per kwh[^:]*: ?(\d?\.\d+)',t)]
+    v+=[n(x) for x in re.findall(r'(?<![\d.,])(\d?[.,]\d+) ?(?:€|euros?|eur|e|\x80)? ?(?:ttc|ht)? ?(?:/|par|le)? ?kwh',t)]
+    m=re.fullmatch(r'(\d?[.,]\d+) ?€?',t)
+    if m:v.append(n(m[1]));ht=ht or len(m[1])>=6
+    v=[x*(1.2 if ht else 1) for x in v];v=[round(x,2) for x in v if .2<=x<=.95]
     return max(v) if v else 0
 now=dt.datetime.now(dt.timezone.utc);dyn={}
 for r in csv.DictReader(flux(3,'consolidation-nationale-irve-dynamique')):
@@ -81,6 +90,10 @@ for n in noms:
     ok,hs,oc,li=R[n];nets.append([n,MULTI.get(n,0),round(100*ok/(ok+hs),1) if hs and ok+hs>=20 else None,sum(1 for s in L if s['n']==n)])
 ligne=lambda s:[idx[s['n']],s['nom'],round(s['x'],4),round(s['y'],4),s['p'],len(s['ids']),int(bool(s['cb'])),s['eur'],s['jour'][0],s['jour'][1],*(round(v,1) for v in s['h']),ids(s)]
 H.update(jours=H['jours']+neuf,dernier=now.date().isoformat(),ok=sum(s['jour'][0] for s in L),s=N)
-out=dict(maj=now.isoformat(timespec='minutes'),jours=H['jours'],nets=nets,s=[ligne(s) for s in L])
+pb={}
+for n in noms:
+    v=sorted(s['eur'] for s in L if s['n']==n and s['eur'])
+    if len(v)>=5:pb[n]=[v[len(v)//2],len(v),v[0],v[-1]]
+out=dict(maj=now.isoformat(timespec='minutes'),jours=H['jours'],nets=nets,pb=pb,s=[ligne(s) for s in L])
 for f,o in(('bornes.json',out),('historique.json',H)):json.dump(o,open(os.path.join(D,f),'w',encoding='utf-8'),ensure_ascii=False,separators=(',',':'))
 print('OK',len(L),'stations,',sum(len(s['ids']) for s in L),'points, jour',H['jours'])

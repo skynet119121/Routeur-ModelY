@@ -55,20 +55,55 @@ async function meteo(Q,quand){const T=Q[Q.length-1],n=Math.min(24,Math.max(3,Mat
  const j=d=>local(d).slice(0,10),r=await js(`https://api.open-meteo.com/v1/forecast?latitude=${E.map(e=>e.p.y.toFixed(3))}&longitude=${E.map(e=>e.p.x.toFixed(3))}&hourly=temperature_2m,precipitation,snowfall,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,weather_code&timezone=Europe%2FParis&start_date=${j(E[0].q)}&end_date=${j(E[n-1].q)}`),L=[].concat(r);
  E.forEach((e,k)=>{const h=L[k].hourly,i=h.time.indexOf(local(e.q).slice(0,13)+':00'),v=c=>h[c]?.[i];if(i<0||v('temperature_2m')==null)throw 0;Object.assign(e,{t:v('temperature_2m'),pluie:v('precipitation')||0,neige:v('snowfall')||0,vent:v('wind_speed_10m')||0,dir:v('wind_direction_10m')||0,raf:v('wind_gusts_10m')||0,vis:v('visibility')??1e5,code:v('weather_code')||0})});return E}
 /* trafic TomTom, avec la cle personnelle gardee dans ce navigateur. pts : depart, etape, arrivee ; g : trace [[lat,lon]] */
-async function trafic(pts,g,quand,km){
+async function trafic(pts,g,quand,km,exact){
  const u=(P,q)=>`https://api.tomtom.com/routing/1/calculateRoute/${P.map(p=>p.y.toFixed(5)+','+p.x.toFixed(5)).join(':')}/json?key=${encodeURIComponent(S.tt.trim())}&traffic=true&travelMode=car${quand-Date.now()>3e5?`&departAt=${encodeURIComponent(quand.toISOString().slice(0,19)+'Z')}`:''}${q}`;
  const lire=async(a,o)=>{const r=await fetch(a,{signal:AbortSignal.timeout(20000),...o});if(!r.ok)throw Error(r.status);return(await r.json()).routes[0]},det='&computeTravelTimeFor=all&sectionType=traffic&sectionType=toll',refus=e=>/^(401|403|429)$/.test(e.message);
- const suivi=lire(u([pts[0],pts[pts.length-1]],det),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({supportingPoints:g.map(p=>({latitude:+p[0].toFixed(5),longitude:+p[1].toFixed(5)}))})}).catch(e=>{if(refus(e))throw e;return lire(u(pts,det))});
- const[r,sans]=await Promise.all([suivi,lire(u(pts,'&avoid=tollRoads&routeRepresentation=summaryOnly')).catch(()=>null)]);
+ const suivi=lire(u([pts[0],pts[pts.length-1]],det),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({supportingPoints:g.map(p=>({latitude:+p[0].toFixed(5),longitude:+p[1].toFixed(5)}))})}).catch(e=>{if(refus(e)||exact)throw e;return lire(u(pts,det))});
+ const r=await suivi;
  const p=r.legs.flatMap(l=>l.points),K=[0];for(let i=1;i<p.length;i++)K.push(K[i-1]+M.dist([p[i-1].longitude,p[i-1].latitude],[p[i].longitude,p[i].latitude]));const ech=km/(K[K.length-1]||1),s=r.summary,sec=t=>(r.sections||[]).filter(x=>x.sectionType===t);
  const B=sec('TRAFFIC').map(x=>({a:K[x.startPointIndex]*ech,b:K[x.endPointIndex]*ech,min:(x.delayInSeconds||0)/60,ferme:x.simpleCategory==='ROAD_CLOSURE',travaux:x.simpleCategory==='ROAD_WORK',g:p.slice(x.startPointIndex,x.endPointIndex+1).map(q=>[q.latitude,q.longitude])})),total=Math.max(0,s.travelTimeInSeconds-s.noTrafficTravelTimeInSeconds)/60,connu=B.reduce((z,b)=>z+b.min,0);
- return{B,total:Math.max(total,connu),reste:Math.max(0,total-connu),peage:sec('TOLL').reduce((z,x)=>z+(K[x.endPointIndex]-K[x.startPointIndex])*ech,0),sans:sans&&{min:(sans.summary.travelTimeInSeconds-s.travelTimeInSeconds)/60,km:sans.summary.lengthInMeters/1000-s.lengthInMeters/1000}}}
+ return{B,total:Math.max(total,connu),reste:Math.max(0,total-connu),peage:sec('TOLL').reduce((z,x)=>z+(K[x.endPointIndex]-K[x.startPointIndex])*ech,0)}}
 const RISQUES=[['Neige',m=>m.neige>0||[71,73,75,77,85,86].includes(m.code)],['Risque de verglas',m=>[56,57,66,67].includes(m.code)||m.t<=2&&m.pluie>=.1&&!m.neige],['Orage',m=>m.code>=95],['Forte pluie',m=>m.pluie>=4],['Brouillard',m=>m.vis<1000||[45,48].includes(m.code)],['Vent fort',m=>m.raf>=70]];
 /* regroupe les releves voisins qui presentent le meme risque */
 function risques(E,L){const o=[],d=L/E.length/2;for(const[n,f]of RISQUES){let c=null;for(const e of E){if(f(e)){if(!c)o.push(c={n,a:e.km-d,q:e.q,raf:0});c.b=e.km+d;c.raf=Math.max(c.raf,e.raf)}else c=null}}return o.sort((x,y)=>x.a-y.a).map(c=>`${c.n}${c.n==='Vent fort'?` (rafales à ${fr(c.raf)} km/h)`:''} : du km ${fr(Math.max(0,c.a))} au km ${fr(Math.min(L,c.b))}, vers ${c.q.getHours()} h`)}
 
 let DER=null;
 $('f').addEventListener('submit',e=>{e.preventDefault();calcule()});
+const lieux=L=>L.map(p=>p.x.toFixed(5)+','+p.y.toFixed(5)).join(';'),pause=t=>new Promise(z=>setTimeout(z,t));
+/* Route de Valhalla (OpenStreetMap, serveur FOSSGIS) qui evite les peages, remise au format d'OSRM ; durees reelles, sans correction */
+async function detourne(L,cout){const G=[],legs=[];
+ /* 10 points au plus par demande, une demande par seconde */
+ for(let u=0;u<L.length-1;u+=9){if(u)await pause(1100);const bout=L.slice(u,u+10),t=(await js('https://valhalla1.openstreetmap.de/route?json='+encodeURIComponent(JSON.stringify({locations:bout.map(p=>({lat:+p.y.toFixed(6),lon:+p.x.toFixed(6)})),costing:'auto',costing_options:{auto:cout},units:'kilometers'})))).trip;
+ for(const l of t.legs){const g=[];let i=0,a=0,o=0;const s=l.shape,lit=()=>{let b,z=0,r=0;do{b=s.charCodeAt(i++)-63;r|=(b&31)<<z;z+=5}while(b>=32);return r&1?~(r>>1):r>>1};while(i<s.length){a+=lit();o+=lit();g.push([o/1e6,a/1e6])}
+  const distance=g.slice(1).map((p,k)=>M.dist(g[k],p)*1000),duration=distance.map(()=>0);for(const e of l.maneuvers){let d=0;for(let k=e.begin_shape_index;k<e.end_shape_index;k++)d+=distance[k];const f=d?e.length*1000/d:1;for(let k=e.begin_shape_index;k<e.end_shape_index;k++){duration[k]=d?distance[k]/d*e.time:0;distance[k]*=f}}
+  G.push(...(G.length?g.slice(1):g));legs.push({annotation:{distance,duration},km:l.summary.length,min:l.summary.time/60})}}
+ return{geometry:{coordinates:G},legs,reel:1}}
+/* D : une route possible et tout ce qui en depend. cout : reglage de Valhalla, null pour la route normale */
+const vites=r=>r.legs.flatMap(l=>l.annotation.speed||l.annotation.distance.map((d,k)=>l.annotation.duration[k]?d/l.annotation.duration[k]:0));
+const route=(r,nom,cout)=>{const Q=M.profil(r);return{nom,cout,Q,r:{min:Q[Q.length-1].min},trace:r.geometry.coordinates.map(c=>[c[1],c[0]]),vit:vites(r)}};
+async function prepare(D,pts,quand,P){const Q=D.Q,T=D.T=Q[Q.length-1],notes=D.notes=[];
+ let ttErr=S.tt.trim()?'':'sans';const[z,me,tr]=await Promise.all([altitudes(Q).catch(()=>null),meteo(Q,quand).catch(()=>null),ttErr?null:trafic(pts,D.trace,quand,T.km,!!D.cout).catch(e=>{ttErr=/^(401|403)$/.test(e.message)?'cle':e.message==='429'?'quota':'panne';return null})]);
+ if(z)Q.forEach((p,i)=>p.h=z[i]??Q[i-1]?.h??0);else notes.push('Relief indisponible : consommation sous-estimée en montagne.');D.relief=!!z;
+ const fix=S.temp.trim()?num(S.temp):NaN;let tm=10,al=[],perdu=0;if(me){if(isFinite(fix))me.forEach(m=>m.t=fix);tm=me.reduce((s,m)=>s+m.t,0)/me.length;al=risques(me,T.km);perdu=M.poserMeteo(Q,me,P.vmax)}else{if(isFinite(fix))tm=fix;notes.push(`Météo indisponible${quand-Date.now()>13e8?' à cette date':''} : ${fr(tm)} °C sans vent ni pluie supposés, aucun avertissement possible.`)}
+ if(tr)M.poserTrafic(Q,tr.B,tr.reste);
+ D.opt={temp:tm,pluie:me?me.filter(m=>m.pluie>=.2).length>me.length/2:false,vmax:P.vmax,corr:P.corr,ecart:!!D.cout};M.chargerEnergie(Q,D.opt);D.et=pts.length>2?[Q.filter((p,i)=>p.via&&i<Q.length-1)[0]].filter(Boolean):[];
+ return Object.assign(D,{me,tr,ttErr,tm,al,perdu})}
+/* Acces reel, sans peage, a la borne i et a ses voisines (10 au plus par demande) ; borne sur une aire d'autoroute payante = hors d'atteinte */
+async function acces(D,C,i){const L=C.map((c,j)=>j).filter(j=>j===i||C[j].ec===undefined&&Math.abs(C[j].km-C[i].km)<45).sort((a,b)=>Math.abs(C[a].km-C[i].km)-Math.abs(C[b].km-C[i].km)).slice(0,10),pt=p=>({lat:+p.y.toFixed(5),lon:+p.x.toFixed(5)}),dep=L.map(j=>{const v=Math.max(0,C[j].km-2);return D.Q.reduce((a,p)=>Math.abs(p.km-v)<Math.abs(a.km-v)?p:a)});
+ let t=null;try{await pause(1000);t=(await js('https://valhalla1.openstreetmap.de/sources_to_targets?json='+encodeURIComponent(JSON.stringify({sources:dep.map(pt),targets:L.map(j=>pt(C[j].s)),costing:'auto',costing_options:{auto:D.cout},units:'kilometers',verbose:false})))).sources_to_targets}catch{}
+ L.forEach((j,n)=>{const c=C[j],k=t?.distances[n][n],m=t?.durations[n][n];if(!t)c.ec=Math.max(.3,c.d*1.4);else if(k==null){c.ec=c.em=1e6}else{const av=Math.max(0,c.km-dep[n].km);c.ec=Math.max(.3,k-av);c.em=Math.max(c.ec*.6,m/60-av*(D.r.min/D.T.km))}})}
+/* bornes a portee de la route D, puis essais[] : arrets possibles pour chaque objectif */
+async function arrets(D,bons,P,pres){const{Q,T,et,opt,lieux:{A,Z}}=D;D.essais=[];
+ for(const[ray,cf]of[[8,[{secours:2,max:90}]],[25,[{secours:2,max:90},{secours:2,max:100},{secours:1,max:90},{secours:1,max:100},{secours:0,max:100}]]]){
+  const C=M.selection(M.corridor(bons,Q,ray),T.km,97-et.length);C.forEach(c=>c.relais=c.s.relais);
+  if(C.length&&D.relief){const h=await altitudes(C.map(c=>c.s)).catch(()=>null);C.forEach((c,i)=>c.s.alt=h?.[i]??c.hr)}
+  if(D.cout)await pause(400);const t=await js(`${OSRM}/table/v1/driving/${lieux([A,...C.map(c=>c.s),...et,Z])}?annotations=duration,distance`),fait=()=>M.matrice(t.durations,t.distances,C,Q,et,opt);let X=fait();
+  for(const c of cf){const p={...P,...c,direct:pres};if(D.cout)while((D.mesures||0)<8){const q=['prix','opti'].map(m=>M.solve(X,p,m)).flatMap(o=>o?o.stops:[]).find(q=>C[q.i].ec===undefined);if(!q)break;D.mesures=(D.mesures||0)+1;await acces(D,C,q.i);X=fait()}
+   const vus=new Set(),L=[],ajoute=(o,mode,max=1e9)=>{if(!o)return;const k=o.stops.map(q=>q.i+':'+q.d).join();if(vus.has(k)||M.note(o,p,mode)>max)return;vus.add(k);o.D=D;o.mode=mode;L.push(o)};
+   const O=['prix','opti','rapide'].map(m=>[m,M.solve(X,p,m)]);if(!O[0][1])continue;for(const[m,o]of O)if(m!=='rapide'||!D.cout)ajoute(o,m);
+   /* autres arrets presque aussi bons : la sortie d'autoroute peut couter moins cher ailleurs */
+   if(!D.cout)for(const[m,o]of O.slice(0,2))for(const q of o.stops.slice(0,2))if(L.length<6)ajoute(M.solve(X,{...p,sauf:new Set([q.i])},m),m,M.note(o,p,m)+3);
+   Object.assign(D,{C,X,p,essais:L,refait:fait});return}}}
 async function calcule(){
  if(encours)return;const P={};for(const[k,a,b,l]of[['soc',3,100,'Batterie au départ'],['vmax',80,140,'Vitesse'],['mini',3,40,'Minimum à une borne'],['fin',3,85,'Batterie à l\'arrivée'],['val',0,500,'Valeur du temps'],['corr',-40,80,'Correction']]){P[k]=num($(k).value);if(!(P[k]>=a&&P[k]<=b))return dit(`${l} : entre ${a} et ${b}.`,1)}
  encours=1;for(const k of['de','via','a'])$('s-'+k).innerHTML='';$('go').disabled=true;$('res').hidden=true;const notes=[];
@@ -76,46 +111,56 @@ async function calcule(){
   dit('Recherche des adresses…');await pret;const A=await lieu('de'),V=await lieu('via'),Z=await lieu('a');if(!A||!Z){dit('Indique un départ et une arrivée.',1);return}
   const quand=$('quand').value?new Date($('quand').value):new Date();
   dit('Calcul de la route, du relief et de la météo…');const pl=direct().catch(()=>null);
-  const pts=[A,V,Z].filter(Boolean),r=await js(`${OSRM}/route/v1/driving/${pts.map(p=>p.x.toFixed(5)+','+p.y.toFixed(5)).join(';')}?overview=full&geometries=geojson&annotations=duration,distance`);if(r.code!=='Ok')throw Error('route');
-  const Q=M.profil(r.routes[0]),T=Q[Q.length-1];
-  let ttErr=S.tt.trim()?'':'sans';const[z,me,tr]=await Promise.all([altitudes(Q).catch(()=>null),meteo(Q,quand).catch(()=>null),ttErr?null:trafic(pts,r.routes[0].geometry.coordinates.map(c=>[c[1],c[0]]),quand,T.km).catch(e=>{ttErr=/^(401|403)$/.test(e.message)?'cle':e.message==='429'?'quota':'panne';return null})]);
-  if(z)Q.forEach((p,i)=>p.h=z[i]??Q[i-1]?.h??0);else notes.push('Relief indisponible : consommation sous-estimée en montagne.');
-  const fix=S.temp.trim()?num(S.temp):NaN;let tm=10,al=[],perdu=0;if(me){if(isFinite(fix))me.forEach(m=>m.t=fix);tm=me.reduce((s,m)=>s+m.t,0)/me.length;al=risques(me,T.km);perdu=M.poserMeteo(Q,me,P.vmax)}else{if(isFinite(fix))tm=fix;notes.push(`Météo indisponible${quand-Date.now()>13e8?' à cette date':''} : ${fr(tm)} °C sans vent ni pluie supposés, aucun avertissement possible.`)}
-  if(tr)M.poserTrafic(Q,tr.B,tr.reste);
-  const opt={temp:tm,pluie:me?me.filter(m=>m.pluie>=.2).length>me.length/2:false,vmax:P.vmax,corr:P.corr};M.chargerEnergie(Q,opt);
-  const et=V?[Q.filter((p,i)=>p.via&&i<Q.length-1)[0]].filter(Boolean):[];
+  const pts=[A,V,Z].filter(Boolean),r=await js(`${OSRM}/route/v1/driving/${lieux(pts)}?overview=full&geometries=geojson&annotations=duration,distance`);if(r.code!=='Ok')throw Error('route');
+  const base=await prepare(route(r.routes[0],'',null),pts,quand,P);base.lieux={A,V,Z};
   dit('Lecture de l\'état des bornes en direct…');const m=await pl;if(!m)notes.push(`État en direct indisponible : relevé du ${new Date(B.maj).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'})}.`);
-  dit('Choix des arrêts…');const niv=+S.niv;let R=null,cfg=null,X=null;
-  const pres=!!m&&quand-Date.now()<18e5,boite=[Math.min(...Q.map(p=>p.x))-.5,Math.max(...Q.map(p=>p.x))+.5,Math.min(...Q.map(p=>p.y))-.4,Math.max(...Q.map(p=>p.y))+.4];
+  const niv=+S.niv;
+  /* autres routes : sans peage, et avec moins de barrieres si le temps perdu vaut l'economie */
+  await pretP;const autres=[],pb=PEA&&M.peages(base.trace,PEA,base.vit,quand);
+  if(pb?.L.length){dit('Recherche d\'une route avec moins de péages…');
+   for(const[nom,cout]of[['Sans péage',{exclude_tolls:true}],['Moins de péages',{toll_booth_penalty:900}]])try{const d=route(await detourne(pts,cout),nom,cout),t=d.r.min,q=M.peages(d.trace,PEA,d.vit,quand);
+    if(nom==='Sans péage'?!q.L.length:q.inconnu.length<=pb.inconnu.length&&q.e<pb.e-.5&&q.e+t/60*P.val<pb.e+base.r.min/60*P.val)autres.push(d)}catch(e){if(nom==='Sans péage')notes.push('Route sans péage non calculée : ce service ne répond pas.')}}
+  const tous=[base];for(const d of autres)try{await prepare(d,pts,quand,P);d.lieux={A,V,Z};tous.push(d)}catch{}
+  dit('Choix des arrêts…');
+  const pres=!!m&&quand-Date.now()<18e5,xs=tous.flatMap(d=>d.Q.map(p=>p.x)),ys=tous.flatMap(d=>d.Q.map(p=>p.y)),mn=a=>a.reduce((x,y)=>Math.min(x,y)),mx=a=>a.reduce((x,y)=>Math.max(x,y)),boite=[mn(xs)-.5,mx(xs)+.5,mn(ys)-.4,mx(ys)+.4];
   const zone=ST.filter(s=>s.x>boite[0]&&s.x<boite[1]&&s.y>boite[2]&&s.y<boite[3]);zone.forEach(s=>{s.multi=B.nets[B.s[s.i][0]][1];s.vu=0;etat(s,m);s.sur=!doutes(s,pres).length;s.relais=!admis(s,niv)});const bons=zone.filter(s=>s.ok>=1&&!S.off[s.n]&&!S.non[s.cle]&&(!s.relais||s.sur));
-  for(const[ray,cf]of[[8,[{secours:2,max:90}]],[25,[{secours:2,max:90},{secours:2,max:100},{secours:1,max:90},{secours:1,max:100},{secours:0,max:100}]]]){
-   const C=M.selection(M.corridor(bons,Q,ray),T.km,97-et.length);C.forEach(c=>c.relais=c.s.relais);
-   if(C.length&&z){const h=await altitudes(C.map(c=>c.s)).catch(()=>null);if(h)C.forEach((c,i)=>c.s.alt=h[i]??c.hr)}
-   const all=[A,...C.map(c=>c.s),...et,Z],t=await js(`${OSRM}/table/v1/driving/${all.map(p=>p.x.toFixed(5)+','+p.y.toFixed(5)).join(';')}?annotations=duration,distance`);
-   X=M.matrice(t.durations,t.distances,C,Q,et,opt);
-   for(const c of cf){const p={...P,...c,direct:!!m&&quand-Date.now()<18e5},o=M.solve(X,p,'rapide');if(o){R=[['Plus rapide',o],['Moins cher',M.solve(X,p,'prix')],['Optimisé',M.solve(X,p,'opti')]];cfg=c;break}}
-   if(R)break}
-  if(!R){dit(niv>0?'Aucun trajet sûr avec ces bornes. Accepte plus de bornes (menu « Bornes acceptées ») ou pars avec plus de batterie.':'Aucun trajet possible, même avec les bornes à carte bancaire. Pars avec plus de batterie ou ajoute une étape.',1);return}
-  
-  R.forEach(([,o])=>o.stops.forEach(q=>{q.km=X.C[q.i].km;const z=M.choixSecours(X,q,pres);q.plan=z.plan;q.place=z.place;if(q.plan)q.plan.arriere=X.C[q.plan.j].km<q.km-1.5}));if(R.some(([,o])=>o.stops.some(q=>!q.plan?.sur)))notes.unshift('Attention : au moins un arrêt n\'a pas de secours sûr à portée. Pars plus chargé, accepte plus de bornes ou ajoute une étape.');DER={tr,ttErr,me,al,perdu,trace:r.routes[0].geometry.coordinates.map(c=>[c[1],c[0]]),vit:r.routes[0].legs.flatMap(l=>l.annotation.distance.map((d,k)=>l.annotation.duration[k]?d/l.annotation.duration[k]:0)),pres,C:X.C,X,R,Q,T,Z,A,V,quand,tm,opt,bons,notes};$('res').hidden=false;montre();dit('');$('res').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+  let pool=[];for(const d of tous)try{await arrets(d,bons,P,pres)}catch(e){if(d===base)throw e;d.p=null}
+  /* une route qui evite les peages ne doit jamais offrir des secours moins surs que la route normale */
+  for(const d of tous)if(d.p&&(d===base||!base.p||d.p.secours>=base.p.secours))pool.push(...d.essais);
+  if(!pool.length){dit(niv>0?'Aucun trajet sûr avec ces bornes. Accepte plus de bornes (menu « Bornes acceptées ») ou pars avec plus de batterie.':'Aucun trajet possible, même avec les bornes à carte bancaire. Pars avec plus de batterie ou ajoute une étape.',1);return}
+  dit('Comparaison des prix, péages compris…');
+  for(const o of pool)try{const g=await geo(o);if(o.faux){/* borne plus loin que prevu : nouveau choix avec le vrai trajet */const D=o.D;if((D.tours=(D.tours||0)+1)<=3){D.X=D.refait();const n=M.solve(D.X,D.p,o.mode);if(n){n.D=D;n.mode=o.mode;pool.push(n)}}continue}o.pe=PEA?M.peages(g.g,PEA,g.v,quand):null}catch{o.pe=null}
+  /* sans prix de peage (panne), on compte celui de la route sans arret */
+  pool=pool.filter(o=>!o.faux&&(o.D===base||o.pe));if(!pool.length)throw Error('route');
+  if(tous.concat(autres).some(d=>d.nom==='Sans péage')&&!pool.some(o=>o.D.nom==='Sans péage'))notes.push('Une route sans péage existe, mais je n\'y ai pas trouvé d\'arrêts assez sûrs : elle n\'est pas proposée.');
+  /* une section au prix inconnu n'est pas gratuite : si elle n'existe pas sur la route de base, on compte au moins le peage de la route de base */
+  const nus=new Set((pb?.inconnu||[]).flatMap(x=>x.n)),prixP=o=>!o.pe?(pb?pb.e:0):o.pe.inconnu.some(x=>x.n.some(n=>!nus.has(n)))?Math.max(o.pe.e,pb?.e||0):o.pe.e,choix=(L,mode)=>L.reduce((a,o)=>!a||M.note(o,o.D.p,mode,prixP(o))<M.note(a,a.D.p,mode,prixP(a))-1e-9?o:a,null);
+  const R=[['Plus rapide',choix(pool,'rapide')],['Moins cher',choix(pool,'prix')],['Optimisé',choix(pool,'opti')]];
+  const ici=pool.filter(o=>o.D===base),sans=pool.filter(o=>o.D.nom==='Sans péage'),compare=ici.length&&sans.length?[choix(ici,'opti'),choix(sans,'opti')]:null;
+  R.forEach(([,o])=>o.stops.forEach(q=>{const X=o.D.X;q.km=X.C[q.i].km;const z=M.choixSecours(X,q,pres);q.plan=z.plan;q.place=z.place;if(q.plan)q.plan.arriere=X.C[q.plan.j].km<q.km-1.5}));if(R.some(([,o])=>o.stops.some(q=>!q.plan?.sur)))notes.unshift('Attention : au moins un arrêt n\'a pas de secours sûr à portée. Pars plus chargé, accepte plus de bornes ou ajoute une étape.');
+  DER={pres,R,A,V,Z,quand,bons,notes,compare};$('res').hidden=false;montre();dit('');$('res').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
  }catch(e){dit(String(e.message).startsWith('adresse:')?`Adresse introuvable : ${e.message.slice(8)}.`:'Un service de calcul ne répond pas. Vérifie ta connexion et réessaie dans une minute.',1);console.warn(e)}
  finally{encours=0;$('go').disabled=false}
 }
 const carte=s=>`https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${s.y},${s.x}`,titre=s=>`<b>${esc(s.n==='Tesla'?'Tesla '+s.nom.replace(', France',''):s.n)}</b>`;
-function montre(){const{R,Q,T,Z,quand,tm,bons,notes,me,al,perdu,tr,ttErr}=DER,h=m=>new Date(+quand+m*6e4).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}).replace(':',' h ');
+const heure=m=>new Date(+DER.quand+m*6e4).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}).replace(':',' h ');
+/* tout ce qui depend de la route de l'option affichee */
+function detail(o){const{quand}=DER,{Q,T,tm,me,al,perdu,tr,ttErr}=o.D,notes=[...DER.notes,...o.D.notes];
  $('titre').textContent=`${fr(T.km)} km, ${hm(T.min)} de route`;
  $('info').innerHTML=`Consommation prévue ${fr(T.kwh/T.km*100,1)} kWh/100 km, ${fr(tm)} °C en moyenne${me?`, de ${fr(Math.min(...me.map(m=>m.t)))} à ${fr(Math.max(...me.map(m=>m.t)))} °C${me.some(m=>m.pluie>=.2)?', pluie par endroits':', sans pluie'}`:''}.${notes.map(n=>`<br><span class="warn">${esc(n)}</span>`).join('')}`;
  $('meteo').innerHTML=me?`<h3>Météo sur la route</h3>${al.length?`<ul>${al.map(a=>`<li class="warn">${a}</li>`).join('')}</ul>`:'<p>Aucun risque prévu aux heures où tu passes.</p>'}${perdu>=1?`<p>Pluie sur voie rapide : 110 km/h comptés au lieu de ${fr(num(S.vmax))}, soit ${fr(perdu)} min de plus.</p>`:''}<p class="muted">Prévision, pas une garantie. En cas de neige ou de verglas, regarde <a href="https://vigilance.meteofrance.fr">la vigilance Météo-France</a>.</p>`:'';
  const gros=tr?tr.B.filter(b=>b.min>=1||b.ferme):[];
  $('trafic').innerHTML='<h3>Trafic</h3>'+(tr?`<p>${tr.total<1?'Pas de ralentissement prévu.':`<b>${fr(tr.total)} min</b> perdues, déjà comptées dans les durées.`}</p>${gros.length?`<ul>${gros.map(b=>`<li${b.ferme?' class="warn"':''}>${b.ferme?'Route fermée':b.travaux?'Travaux':'Ralentissement'} : km ${fr(b.a)} à ${fr(b.b)}${b.min>=1?`, ${fr(b.min)} min`:''}</li>`).join('')}</ul>`:''}<p class="muted">Source : TomTom. ${quand-Date.now()>36e5?'Pour un départ plus tard, c\'est surtout une moyenne habituelle : recalcule juste avant de partir.':'Situation au moment du calcul.'}</p>`:`<p${ttErr==='sans'?'':' class="warn"'}>${{sans:'Non compté : il faut une clé gratuite TomTom, à coller dans Réglages.',cle:'Non compté : TomTom refuse la clé. Vérifie-la dans Réglages.',quota:'Non compté : limite de TomTom atteinte. Réessaie plus tard.',panne:'Non compté : TomTom ne répond pas.'}[ttErr]}</p>`);
- const H=Q.map(p=>p.h??0),lo=Math.min(...H),hi=Math.max(...H,lo+200),px=k=>k/T.km*1000,py=z=>100-(z-lo)/(hi-lo)*80;const best=R[2][1];
+ const H=Q.map(p=>p.h??0),lo=Math.min(...H),hi=Math.max(...H,lo+200),px=k=>k/T.km*1000,py=z=>100-(z-lo)/(hi-lo)*80;
  $('prof').setAttribute('viewBox','0 0 1000 120');$('prof').setAttribute('preserveAspectRatio','none');
- $('prof').innerHTML=`<path d="M0,120 L${Q.map((p,i)=>px(p.km).toFixed(1)+','+py(H[i]).toFixed(1)).join(' L')} L1000,120Z" fill="var(--panel)" stroke="var(--line)" vector-effect="non-scaling-stroke"/>${best.stops.map(q=>`<rect x="${px(q.km)-3}" y="0" width="6" height="120" fill="#0a4da3"/><rect x="${px(q.km)-1.5}" y="0" width="3" height="120" fill="#ffd200"/>`).join('')}`;
- const key=o=>o.stops.map(s=>s.s.i).join();
- $('opts').innerHTML=R.map(([l,o],i)=>{const same=R.filter((x,j)=>j!==i&&key(x[1])===key(o)).map(x=>x[0].toLowerCase());return`<article class="o${i===2?' best':''}"><h3>${l}</h3><div class="big">${hm(o.t)}</div><div class="sub">Arrivée ${h(o.t)} avec ${Math.floor(o.a+1e-6)} %</div><div class="cout" data-cout="${i}">${cout(o)}</div>${o.stops.length?`<ol>${o.stops.map((q,k)=>{const s=q.s,b=q.plan;return`<li class="s">${titre(s)}, km ${fr(q.km)}<br>${s.n==='Tesla'?'':esc(s.nom)+'<br>'}Arrivée ${h(q.at)} à ${q.a} %, repars à <b>${q.d} %</b><br>${hm(q.m)} de charge, ${eur(q.e)}<br><span class="muted">${fr(s.eur,2)} €/kWh, ${s.flou?'prix inconnu, supposé':esc(s.src)}</span><br>${s.muet?`${s.pts} points, état non déclaré`:`${s.lib!=null?`${s.lib} libre${s.lib>1?'s':''} maintenant sur `:''}${s.ok} en service${s.hs?`, ${s.hs} en panne`:''}`}, ${s.p} kW${s.muet?'':`<br>Fiabilité ${s.nf==null?'non mesurable':fr(s.fiab)+' %'}`}${s.multi<2?`<br><span class="warn">${s.multi===1?'MultiPass annoncé, à vérifier dans l\'app Tesla':'Hors MultiPass connu : carte bancaire'}</span>`:s.vu?'<br>Confirmée par toi':''}<br>${b?`${b.sur?'<b>Secours sûr</b>':'<span class="warn">Secours non garanti</span>'} : ${esc(b.s.n)}, ${esc(b.s.nom.replace(', France',''))}, ${loin(b)}<br>${b.sur?`${b.s.ok} points en service, ${b.s.p} kW, ouvert 24 h/24${b.s.multi<2?', carte bancaire':''}`:`<span class="warn">${esc(doutes(b.s,DER.pres).join(', ')||'batterie trop juste')}</span>`}<br>Tu y arrives avec ${b.a} %${b.arriere?', en revenant en arrière':''}`:'<span class="warn">Aucune borne de secours à portée</span>'}${q.place?`<br>Aussi sur place : ${esc(q.place.s.n)}, ${q.place.s.ok} points`:''}<div class="act"><a href="${carte(s)}">Y aller</a>${b?`<button type="button" class="lien" data-sec="${i},${k}">Voir le secours</button>`:''}<button type="button" class="lien" data-non="${s.cle}">Écarter</button>${s.multi<2?`<button type="button" class="lien" data-oui="${s.cle}">Vue dans l'app Tesla</button>`:''}</div></li>`}).join('')}</ol>`:'<p style="margin-top:12px">Aucun arrêt nécessaire.</p>'}<button type="button" data-vue="${i}" style="margin-top:14px">Voir sur la carte</button>${same.length?`<div class="foot">Mêmes bornes que : ${same.join(', ')}.</div>`:''}</article>`}).join('');
+ $('prof').innerHTML=`<path d="M0,120 L${Q.map((p,i)=>px(p.km).toFixed(1)+','+py(H[i]).toFixed(1)).join(' L')} L1000,120Z" fill="var(--panel)" stroke="var(--line)" vector-effect="non-scaling-stroke"/>${o.stops.map(q=>`<rect x="${px(q.km)-3}" y="0" width="6" height="120" fill="#0a4da3"/><rect x="${px(q.km)-1.5}" y="0" width="3" height="120" fill="#ffd200"/>`).join('')}`;
+}
+function montre(){const{R,Z,bons}=DER,h=heure;
+ const key=o=>o.D.nom+o.stops.map(s=>s.s.i+':'+s.d).join();
+ $('opts').innerHTML=R.map(([l,o],i)=>{const same=R.filter((x,j)=>j!==i&&key(x[1])===key(o)).map(x=>x[0].toLowerCase());return`<article class="o${i===2?' best':''}"><h3>${l}</h3><div class="big">${hm(o.t)}</div>${o.D.nom?`<div class="rte">Route ${o.D.nom==='Sans péage'?'sans péage':'avec moins de péages'}</div>${o.D.nom==='Sans péage'?'<p class="foot" style="margin:0;padding:4px 0">Routes secondaires : la fatigue et le risque en plus ne sont pas comptés.</p>':''}`:''}<div class="sub">Arrivée ${h(o.t)} avec ${Math.floor(o.a+1e-6)} %</div><div class="cout" data-cout="${i}">${cout(o)}</div>${o.stops.length?`<ol>${o.stops.map((q,k)=>{const s=q.s,b=q.plan;return`<li class="s">${titre(s)}, km ${fr(q.km)}<br>${s.n==='Tesla'?'':esc(s.nom)+'<br>'}Arrivée ${h(q.at)} à ${q.a} %, repars à <b>${q.d} %</b><br>${hm(q.m)} de charge, ${eur(q.e)}<br><span class="muted">${fr(s.eur,2)} €/kWh, ${s.flou?'prix inconnu, supposé':esc(s.src)}</span><br>${s.muet?`${s.pts} points, état non déclaré`:`${s.lib!=null?`${s.lib} libre${s.lib>1?'s':''} maintenant sur `:''}${s.ok} en service${s.hs?`, ${s.hs} en panne`:''}`}, ${s.p} kW${s.muet?'':`<br>Fiabilité ${s.nf==null?'non mesurable':fr(s.fiab)+' %'}`}${s.multi<2?`<br><span class="warn">${s.multi===1?'MultiPass annoncé, à vérifier dans l\'app Tesla':'Hors MultiPass connu : carte bancaire'}</span>`:s.vu?'<br>Confirmée par toi':''}<br>${b?`${b.sur?'<b>Secours sûr</b>':'<span class="warn">Secours non garanti</span>'} : ${esc(b.s.n)}, ${esc(b.s.nom.replace(', France',''))}, ${loin(b)}<br>${b.sur?`${b.s.ok} points en service, ${b.s.p} kW, ouvert 24 h/24${b.s.multi<2?', carte bancaire':''}`:`<span class="warn">${esc(doutes(b.s,DER.pres).join(', ')||'batterie trop juste')}</span>`}<br>Tu y arrives avec ${b.a} %${b.arriere?', en revenant en arrière':''}`:'<span class="warn">Aucune borne de secours à portée</span>'}${q.place?`<br>Aussi sur place : ${esc(q.place.s.n)}, ${q.place.s.ok} points`:''}<div class="act"><a href="${carte(s)}">Y aller</a>${b?`<button type="button" class="lien" data-sec="${i},${k}">Voir le secours</button>`:''}<button type="button" class="lien" data-non="${s.cle}">Écarter</button>${s.multi<2?`<button type="button" class="lien" data-oui="${s.cle}">Vue dans l'app Tesla</button>`:''}</div></li>`}).join('')}</ol>`:'<p style="margin-top:12px">Aucun arrêt nécessaire.</p>'}<button type="button" data-vue="${i}" style="margin-top:14px">Voir sur la carte</button>${same.length?`<div class="foot">Même trajet que : ${same.join(', ')}.</div>`:''}</article>`}).join('');
  const pr=bons.filter(s=>!s.relais).map(s=>[M.dist([s.x,s.y],[Z.x,Z.y]),s]).sort((a,b)=>a[0]-b[0])[0];
  $('dest').innerHTML=pr&&pr[0]<60?`Borne rapide la plus proche de l'arrivée : <b>${esc(pr[1].n)}</b>, ${esc(pr[1].nom.replace(', France',''))}, à ${fr(pr[0])} km à vol d'oiseau.`:'<span class="warn">Aucune borne rapide acceptée à moins de 60 km de l\'arrivée. Garde assez de batterie pour repartir.</span>';
- trace(2);prixRoute();
+ trace(2);
 }
 
 /* zones de danger du trajet affiche */
@@ -126,21 +171,22 @@ function danger(g,couche,me){pretZ.then(()=>{if(me!==tour)return;if(!ZD){$('zone
 
 /* trace reel d'une option, passant par ses bornes ; garde en memoire, une demande a la fois */
 let file=Promise.resolve();
-const geo=o=>{if(!o.stops.length)return Promise.resolve({g:DER.trace,v:DER.vit});if(o.geo)return o.geo;const{A,V,Z,Q}=DER;return o.geo=file=file.catch(()=>{}).then(async()=>{const kv=V?Q.find((p,k)=>p.via&&k<Q.length-1)?.km:null,E=[...o.stops.map(q=>[q.km,q.s]),...(V?[[kv,V]]:[])].sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
- for(let n=0;;n++)try{const r=(await js(`${OSRM}/route/v1/driving/${[A,...E,Z].map(p=>p.x.toFixed(5)+','+p.y.toFixed(5)).join(';')}?overview=full&geometries=geojson&annotations=speed`)).routes[0];await new Promise(z=>setTimeout(z,400));return{g:r.geometry.coordinates.map(c=>[c[1],c[0]]),v:r.legs.flatMap(l=>l.annotation.speed)}}catch(e){if(n<2){await new Promise(z=>setTimeout(z,1500*(n+1)));continue}o.geo=null;throw e}})};
+const geo=o=>{const D=o.D,{A,V,Z}=D.lieux,Q=D.Q;if(!o.stops.length)return Promise.resolve({g:D.trace,v:D.vit});if(o.geo)return o.geo;return o.geo=file=file.catch(()=>{}).then(async()=>{const kv=V?Q.find((p,k)=>p.via&&k<Q.length-1)?.km:null,E=[...o.stops.map(q=>[D.X.C[q.i].km,q.s,q]),...(V?[[kv,V]]:[])].sort((a,b)=>a[0]-b[0]),L=[A,...E.map(x=>x[1]),Z];
+ for(let n=0;;n++)try{const r=D.cout?await detourne(L,D.cout):(await js(`${OSRM}/route/v1/driving/${lieux(L)}?overview=full&geometries=geojson&annotations=speed`)).routes[0];if(D.cout)verifie(o,r,E);await pause(400);return{g:r.geometry.coordinates.map(c=>[c[1],c[0]]),v:vites(r)}}catch(e){if(n<2){await pause(1500*(n+1));continue}o.geo=null;throw e}})};
+/* route qui evite les peages : le trajet reel entre deux arrets peut etre plus long que prevu. On complete la charge ; si c'est impossible, on corrige l'acces a la borne et l'essai est ecarte */
+function verifie(o,r,E){const T=[],X=o.D.X;let km=0,min=0;[...E,[0,null,1]].forEach((e,k)=>{km+=r.legs[k].km;min+=r.legs[k].min;if(e[2]){T.push({km,min});km=min=0}});if(M.ajuste(o,X,o.D.p,T))return;
+ o.faux=1;T.forEach((t,n)=>{const S=o.stops,a=n?S[n-1].i+1:0,b=S[n]?S[n].i+1:X.fin,x=t.km-X.k(a,b),c=X.C[(S[n]||S[n-1]||{}).i];if(x>1&&c){c.ec=(c.ec??Math.max(.3,c.d*1.4))+x;c.em=(c.em??c.ec*1.2)+Math.max(0,t.min-X.t(a,b))}})}
 /* peages : o.pe = undefined (en cours), null (echec) ou {L,e,inconnu} */
 let PEA=null;const pretP=js('peages.json').then(z=>PEA=z).catch(()=>{});
 const tot=o=>`${hm(o.t)}, ${eur(o.e+(o.pe?.e||0))}${o.pe&&!o.pe.inconnu.length?'':o.pe===undefined?'…':' + péage'}`;
 const cout=o=>{const p=o.pe,c=`${eur(o.e)} de recharge`;if(p===undefined)return`<b>${eur(o.e)}</b><span>de recharge, calcul du péage…</span>`;if(!p)return`<b>${eur(o.e)}</b><span>de recharge. Péage : calcul impossible, réessaie.</span>`;
  if(p.inconnu.length)return`<b>Plus de ${eur(o.e+p.e)}</b><span>${c}${p.e?` + ${eur(p.e)} de péage connu`:''}</span><span class="warn">+ péage au prix inconnu (${[...new Set(p.inconnu.map(x=>x.r))].join(', ')})</span>`;
- return`<b>${eur(o.e+p.e)} en tout</b><span>${c}${p.L.length?` + ${eur(p.e)} de péage`:', aucun péage repéré'}</span>`};
-async function prixRoute(){const D=DER;await pretP;for(const i of[2,0,1]){const o=D.R[i][1];if(o.pe===undefined)try{if(!PEA)throw 0;const t=await geo(o);o.pe=M.peages(t.g,PEA,t.v,D.quand)}catch{o.pe=null}if(D!==DER)return;
- const c=$('opts').querySelector(`[data-cout="${i}"]`),b=$('choix').querySelector(`[data-tot="${i}"]`);if(c)c.innerHTML=cout(o);if(b)b.textContent=tot(o);if($('choix').querySelector('[aria-pressed=true]')?.dataset.o==i)panneau(i)}}
-function panneau(i){const{R,tr,quand}=DER,o=R[i][1],p=o.pe,val=num(S.val);let t='<h3>Péages</h3>';
+ return`<b>${eur(o.e+p.e)} à payer en route</b><span>${c}${p.L.length?` + ${eur(p.e)} de péage`:', aucun péage repéré'}</span>`};
+function panneau(i){const{R,quand,compare}=DER,o=R[i][1],p=o.pe,val=num(S.val);let t='<h3>Péages</h3>';
  if(p===undefined)t+='<p>Calcul…</p>';else if(!p)t+='<p class="warn">Prix des péages indisponible. Réessaie dans une minute.</p>';
- else if(!p.L.length)t+=tr?.peage>=5?`<p class="warn">Environ ${fr(tr.peage)} km à péage, prix inconnu.</p>`:'<p>Aucun péage repéré sur ce trajet.</p>';
- else{t+=`<table class="pe"><tbody>${p.L.map(x=>`<tr><td>${esc(x.n.join(' → '))} <span class="muted">${x.r}</span></td><td>${x.e==null?'<span class="warn">inconnu</span>':eur(x.e)}</td></tr>`).join('')}<tr class="t"><td>${p.inconnu.length?'Total connu':'Total'}</td><td>${eur(p.e)}</td></tr></tbody></table>`;
-  if(tr?.sans){const m=tr.sans.min,seuil=m/60*val;t+=m<1?'<p>Un trajet sans péage prend autant de temps.</p>':`<p>Sans péage : ${hm(m)} de plus${p.inconnu.length?`. L'éviter vaut le coup si le péage dépasse ${eur(seuil)}`:`, ${eur(p.e)} économisés. Avec ton temps à ${fr(val)} €/h, ${seuil<p.e?'l\'éviter vaut le coup':'mieux vaut payer le péage'}`}.</p>`}}
+ else if(!p.L.length)t+=o.D.tr?.peage>=5?`<p class="warn">Environ ${fr(o.D.tr.peage)} km à péage, prix inconnu.</p>`:`<p>${o.D.nom==='Sans péage'?'Aucun : cette route les évite.':'Aucun péage repéré sur ce trajet.'}</p>`;
+ else{t+=`<table class="pe"><tbody>${p.L.map(x=>`<tr><td>${esc(x.n.join(' → '))} <span class="muted">${x.r}</span></td><td>${x.e==null?'<span class="warn">inconnu</span>':eur(x.e)}</td></tr>`).join('')}<tr class="t"><td>${p.inconnu.length?'Total connu':'Total'}</td><td>${eur(p.e)}</td></tr></tbody></table>`;}
+ if(compare?.[0].pe){const[a,s]=compare,m=s.t-a.t,g=a.e+a.pe.e-s.e,flou=a.pe.inconnu.length,evite=R[2][1].D.nom==='Sans péage';t+=`<div class="cmp"><b>Payer ou éviter ?</b><br>Sans péage, le trajet dure ${m<1?'autant':hm(m)+' de plus'} et coûte ${flou?'au moins ':''}${eur(Math.abs(g))} de ${g>=0?'moins':'plus'}, recharge comprise.${m>=1&&g>0?`<br>Tu gagnes ${flou?'au moins ':''}${eur(g/m*60)} par heure passée en plus. Ton réglage : ${eur(val)} l'heure, donc ${evite?`l'option Optimisé évite le péage${g/m*60<val?' (en comptant aussi la fiabilité des bornes)':''}`:g/m*60>val?'éviter serait rentable, mais les bornes de cette route sont jugées moins bonnes':flou?'l\'outil garde le péage, mais son prix n\'est pas entièrement connu':'mieux vaut payer le péage'}.`:''}</div>`}
  $('peages').innerHTML=t+`<p class="muted">Voiture, tarifs 2026 de Vinci, APRR et AREA.${quand>=new Date(2027,1,1)?' <span class="warn">Les tarifs changent en février : prix à revoir.</span>':''} Les prix de Sanef et des petites sociétés manquent.</p>`}
 
 /* carte : fond IGN, trace passant par les bornes de l'option choisie */
@@ -154,7 +200,7 @@ const secours=q=>q.sec||(q.sec=file=file.catch(()=>{}).then(async()=>{const a=q.
 async function voirSecours(i,k){const q=DER.R[i][1].stops[k];trace(i);const me=tour;$('choix').scrollIntoView({block:'start'});const r=await secours(q);if(me===tour)MAP.fitBounds(L_.latLngBounds(r.g),{padding:[50,50],maxZoom:16,animate:false})}
 async function trace(i){
  if(!L_){$('carte').textContent='La carte n\'a pas pu être chargée.';return}
- const me=++tour,{R,Q,C,A,V,Z,quand,tr}=DER,o=R[i][1],_=geo(o).catch(()=>{}),h=m=>new Date(+quand+m*6e4).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}).replace(':',' h ');
+ const me=++tour,{R,A,V,Z}=DER,o=R[i][1],{Q,C,tr}=o.D,h=heure;detail(o);
  $('choix').innerHTML=R.map(([l,x],k)=>`<button type="button" aria-pressed="${k===i}" data-o="${k}">${l}<small data-tot="${k}">${tot(x)}</small></button>`).join('');
  if(!MAP){MAP=L_.map('carte',{zoomControl:true});L_.tileLayer('https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',{minZoom:5,maxZoom:18,attribution:'© IGN, routes © OpenStreetMap'}).on('tileerror',e=>{const i=e.tile,n=+(i.dataset.n||0);if(n<3){i.dataset.n=n+1;setTimeout(()=>{i.src=i.src.split('&essai=')[0]+'&essai='+(n+1)},700*(n+1))}}).addTo(MAP);MAP.attributionControl.setPrefix('')}
  COUCHE?.remove();COUCHE=L_.layerGroup().addTo(MAP);MAP.invalidateSize();
@@ -169,7 +215,7 @@ async function trace(i){
  const dessus=COUCHE;o.stops.forEach((q,k)=>{if(q.plan)secours(q).then(r=>{if(me!==tour)return;L_.polyline(r.g,{color:'#fff',weight:9,opacity:.9,interactive:false}).addTo(dessus);L_.polyline(r.g,{color:'#d01818',weight:5,dashArray:r.droit?'8 8':null,className:'rouge'}).bindPopup(`<b>Secours de l'arrêt ${k+1}</b><br>${esc(q.plan.s.n)}, ${loin(q.plan)}<br>${q.plan.sur?'Sûr':'Non garanti'}, ${q.plan.s.p} kW, tu y arrives avec ${q.plan.a} %${r.droit?'<br>Tracé routier indisponible : ligne droite':''}`).addTo(dessus)})});
  for(const b of tr?.B||[])if((b.min>=1||b.ferme)&&b.g.length>1)L_.polyline(b.g,{color:'#7a1fa2',weight:8,className:'bouchon'}).bindPopup(`<b>${b.ferme?'Route fermée':b.travaux?'Travaux':'Ralentissement'}</b>${b.min>=1?`<br>${fr(b.min)} min perdues`:''}`).addTo(dessus);
  /* detours reels vers les bornes */
- let final=DER.trace;$('zones').innerHTML='';panneau(i);
+ let final=o.D.trace;$('zones').innerHTML='';panneau(i);
  if(o.stops.length)try{final=(await geo(o)).g;if(me===tour){fond.setLatLngs(final);ligne.setLatLngs(final)}}catch{}
  if(me===tour)danger(final,dessus,me);
 }

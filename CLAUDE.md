@@ -49,6 +49,8 @@ Site web qui planifie les trajets en France d'une Tesla Model Y Standard avec to
 - Adresses IGN : « Saint-Flour » renvoie d'abord un lieu-dit d'Ardèche. `cherche` fait passer les communes devant.
 - Base nationale : de vieilles fiches (Ionity 2023) portent les coordonnées d'une autre station, et Tesla déclare un code commune bidon (01234). `lieu` dans `collecte.py` écarte les positions contredites.
 - Péages : `peages` dans `moteur.js` ne compte une gare que si le tracé passe dessus (et ralentit, pour une sortie). Contrôle : Bordeaux → Marseille 63,50 €, Paris → Bordeaux 60,90 €, Lyon → Marseille 28,10 € (tarifs 2026). Le site de Sanef bloque les visites automatiques : ne pas contourner.
+- Péages dans le choix : `calcule` compare la route normale (OSRM), « Sans péage » et « Moins de péages » (Valhalla, serveur FOSSGIS), puis classe tous les essais avec `note` (recharge + péage + temps + fiabilité). Une route déviée n'est gardée que si ses secours sont au moins au même niveau que ceux de la route normale.
+- Valhalla : appel GET avec `?json=` compact, environ une demande par seconde, 10 points par route, 10 × 10 par matrice et 150 km au plus. Accès aux bornes mesurés par `acces` (« vide » = borne sur une aire payante) ; `ajuste` complète la charge si le trajet réel est plus long. Durées environ 5 % plus courtes que celles de l'IGN sur route.
 - OSRM : 100 points au plus par matrice, environ une requête par seconde.
 - Trafic : TomTom Routing v1, clé personnelle saisie dans la page et gardée dans le navigateur (jamais dans le dépôt). Bison Futé écarté : sans les autoroutes à péage, et illisible depuis une page web.
 - Open-Meteo refuse souvent les serveurs de Claude (erreur 429) : la météo réelle n'a pas été testée depuis ici.

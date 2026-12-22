@@ -20,7 +20,7 @@ const facteur=v=>v<=55?1.25:v>=100?.86:1.25-.39*(v-55)/45;
 function profil(route,opt){
  const g=route.geometry.coordinates,P=[{x:g[0][0],y:g[0][1],km:0,min:0,brut:0}];let i=1,km=0,min=0,brut=0;
  for(const l of route.legs){const d=l.annotation.distance,t=l.annotation.duration;
-  for(let k=0;k<d.length&&i<g.length;k++,i++){km+=d[k]/1000;min+=t[k]/60*(t[k]>0?facteur(d[k]/t[k]*3.6):1);brut+=t[k]/60;P.push({x:g[i][0],y:g[i][1],km,min,brut})}
+  for(let k=0;k<d.length&&i<g.length;k++,i++){km+=d[k]/1000;min+=t[k]/60*(t[k]>0&&!route.reel?facteur(d[k]/t[k]*3.6):1);brut+=t[k]/60;P.push({x:g[i][0],y:g[i][1],km,min,brut})}
   P[P.length-1].via=true}
  /* echantillon regulier */
  const pas=Math.max(.4,km/1500),Q=[P[0]];
@@ -84,15 +84,29 @@ function selection(C,L,max){
  for(let r=0;R.length<max&&r<200;r++)for(const b of B)if(b[r]&&R.length<max)R.push(b[r]);
  return R.sort((a,b)=>a.km-b.km);
 }
-/* M : temps (min) et km entre tous les points. Points : 0 depart, 1..n stations, puis etapes, puis arrivee */
-function solve(M,P,mode){
- const{t,k,e,C,via,fin}=M,n=C.length,W=mode==='rapide'?[1e-4,1]:mode==='prix'?[1,.002]:[1,P.val/60],pc=x=>x/CAP*100;
+/* Ce que chaque option cherche a reduire : W = [poids d'un euro, poids d'une minute], pen = penalites de fiabilite, plein = attente probable */
+function regles(P,mode){
+ const W=mode==='rapide'?[1e-4,1]:mode==='prix'?[1,.002]:[1,P.val/60];
  const pen=s=>mode==='rapide'?(s.ok<2?6:0):mode==='prix'?(s.ok<2?6:0)*W[1]:((100-s.fiab)+(s.ok<2?12:s.ok<4?5:0)+(s.om>=70?10:0)+(s.multi===1?4:s.multi===0?12:0))*W[1];
- const lab=C.map(()=>({}));let best=null;
  /* station pleine au moment du calcul : attente probable si on y arrive bientot */
  const plein=(s,x)=>P.direct&&s.lib===0&&x<90?(mode==='prix'?.15:mode==='rapide'?10:10*W[1]):0;
+ return{W,pen,plein}}
+/* Note d'un trajet complet, peage compris : sert a comparer des routes differentes. Le plus petit gagne. */
+function note(o,P,mode,peage=0){const{W,pen,plein}=regles(P,mode);return o.t*W[1]+(o.e+peage)*W[0]+o.stops.reduce((z,q)=>z+pen(q.s)+plein(q.s,q.at),0)}
+/* Trajet reel plus long que prevu (T : un {km,min} par troncon entre arrets) : ajoute les kilometres, la charge et le temps qui manquent. Faux si la batterie ou le secours ne suivent plus */
+function ajuste(o,X,P,T){const S=o.stops,h=100/CAP;let retard=0,pris=null;
+ for(let n=0;n<=S.length;n++){const q=S[n],a=n?S[n-1].i+1:0,b=q?q.i+1:X.fin,x=Math.max(0,T[n].km-X.k(a,b)),z=x>.5?Math.ceil(X.e(a,b)*h/X.k(a,b)*x):0;
+  if(z&&pris){const ct=table(pris.s.p),d=pris.d+z;if(d>100)return false;const m=ct[d]-ct[pris.d],eu=z/100*CAP*pris.s.eur;pris.d=d;pris.m+=m;pris.e+=eu;o.e+=eu;retard+=m}
+  retard+=Math.max(0,T[n].min-X.t(a,b));
+  if(q){q.at+=retard;if(z&&!pris){const c=X.C[q.i],a2=q.a-z,ct=table(q.s.p);if(a2<Math.max(P.mini,P.secours===2?c.sec+MARGE:P.secours?c.sec1+3:0))return false;const m=ct[q.a]-ct[a2],eu=z/100*CAP*q.s.eur;q.a=a2;q.m+=m;q.e+=eu;o.e+=eu;retard+=m}pris=q}
+  else if(z&&!pris){o.a-=z;if(o.a<P.fin)return false}}
+ o.t+=retard;return true}
+/* M : temps (min) et km entre tous les points. Points : 0 depart, 1..n stations, puis etapes, puis arrivee. P.sauf : arrets exclus */
+function solve(M,P,mode){
+ const{t,k,e,C,via,fin}=M,n=C.length,{W,pen,plein}=regles(P,mode),pc=x=>x/CAP*100;
+ const lab=C.map(()=>({}));let best=null;
  const mini=j=>Math.max(P.mini,P.secours===2?C[j].sec+MARGE:P.secours?C[j].sec1+3:0);
- const put=(j,soc,c,l)=>{const a=Math.floor(soc+1e-6);if(C[j].relais||a<mini(j))return;const o=lab[j][a];if(!o||c<o.c)lab[j][a]={...l,c,a}};
+ const put=(j,soc,c,l)=>{const a=Math.floor(soc+1e-6);if(C[j].relais||P.sauf?.has(j)||a<mini(j))return;const o=lab[j][a];if(!o||c<o.c)lab[j][a]={...l,c,a}};
  const end=(soc,c,l)=>{if(soc+1e-6<P.fin)return;if(!best||c<best.c)best={...l,c,a:soc}};
  end(P.soc-pc(e(0,fin)),t(0,fin)*W[1],{t:t(0,fin),e:0,prev:null});
  for(let j=0;j<n;j++){const x=t(0,j+1);if(x<1e8)put(j,P.soc-pc(e(0,j+1)),x*W[1],{t:x,e:0,prev:null})}
@@ -114,9 +128,11 @@ function matrice(D,K,C,Q,etapes,opt){
  const passage=(a,b)=>{const r=[a];etapes.forEach((v,q)=>{if(v.km>pos(a).km+.5&&v.km<pos(b).km-.5)r.push(n+1+q)});r.push(b);return r};
  const somme=(X,a,b,u)=>{const r=passage(a,b);let z=0;for(let i=1;i<r.length;i++){const v=X[r[i-1]][r[i]];if(v==null)return 1e9;z+=v*u}return z};
  const t=(a,b)=>{const z=somme(D,a,b,1/60);if(z>1e6)return 1e9;const p=pos(a),r=pos(b);return Math.max(0,r.min-p.min)+Math.max(0,z-(r.brut-p.brut))*1.15},k=(a,b)=>somme(K,a,b,.001);
+ /* opt.ecart : route differente de celle d'OSRM (moins de peages). Detour a l'aller et au retour : mesure par la page (ec en km, em en min), sinon estime a 1,4 fois la distance a vol d'oiseau, a 50 km/h */
+ const ec=i=>i>0&&i<=n?C[i-1].ec??Math.max(.3,C[i-1].d*1.4):0,em=i=>i>0&&i<=n?C[i-1].em??ec(i)*1.2:0,t2=(a,b)=>Math.max(0,pos(b).min-pos(a).min)+em(a)+em(b),k2=(a,b)=>Math.max(0,pos(b).km-pos(a).km)+ec(a)+ec(b);
  const memo=new Float32Array(N*N).fill(-1);
  /* energie du trace entre les deux projections, plus le detour a 70 km/h et l'ecart d'altitude */
- const e=(a,b)=>{const q=a*N+b;if(memo[q]>=0)return memo[q];const p=pos(a),r=pos(b),kk=k(a,b);let v;
+ const e=(a,b)=>{const q=a*N+b;if(memo[q]>=0)return memo[q];const p=pos(a),r=pos(b),kk=(opt.ecart?k2:k)(a,b);let v;
   if(kk>1e5)v=1e9;else{const base=Math.max(0,r.kwh-p.kwh),det=Math.max(0,kk-(r.km-p.km));const ha=(alt(a)??0)-(p.h??0),hb=(alt(b)??0)-(r.h??0);
    v=Math.max(base+energie(det,70,0,opt.temp,opt.pluie)*cor+(hb>0?hb/.9:hb*.7)*MASSE*9.81/3.6e6-(ha>0?ha*.7:ha/.9)*MASSE*9.81/3.6e6,kk*.03)}
   return memo[q]=v};
@@ -124,7 +140,7 @@ function matrice(D,K,C,Q,etapes,opt){
  const direct=(a,b)=>{const kk=(K[a][b]??1e9)/1000,t0=(D[a][b]??1e9)/60,tt=t0*facteur(kk/t0*60||50);if(kk>1e5)return 1e9;const dh=(alt(b)??0)-(alt(a)??0);return energie(kk,Math.max(30,Math.min(opt.vmax||130,kk/tt*60||50)),dh+8*kk*.3,opt.temp,opt.pluie)*cor};
  /* secs : stations de secours a portee ; sec : batterie mini (%, alea compris) vers une station sure hors du site ; sec1 : vers n'importe quelle autre */
  C.forEach((c,i)=>{c.sec=c.sec1=1e9;c.secs=[];C.forEach((o,j)=>{if(i===j||o.s.ok<1||dist([c.s.x,c.s.y],[o.s.x,o.s.y])<.05&&o.s.n===c.s.n)return;const pct=direct(i+1,j+1)/CAP*100;if(pct>100)return;const t0=D[i+1][j+1]/60,km=K[i+1][j+1]/1000;if(pct<c.sec1)c.sec1=pct;if(o.s.sur&&km>=1&&pct*ALEA<c.sec)c.sec=pct*ALEA;c.secs.push({s:o.s,j,km,pct,min:t0>0?t0*facteur(km/t0*60):0})})});
- return{t,k,e,C,via:etapes,fin};
+ return{t:opt.ecart?t2:t,k:opt.ecart?k2:k,e,C,via:etapes,fin};
 }
 /* Secours d'un arret. plan : station sure, hors du site, qui fait perdre le moins de temps (route + charge + reste du trajet),
    en y arrivant avec MARGE % ; a defaut une station non garantie avec 3 %. place : station sure sur le meme site. */
@@ -157,5 +173,5 @@ function peages(g,P,vit,quand){
   const w=G[k-1];if(w&&!w.bar&&(c=prix(w.i,v.i))!=null){R.push({n:[nom(w.i),nom(v.i)],r:P.g[v.i][1],km:w.km,e:c});continue}
   R.push({n:[nom(v.i)],r:P.g[v.i][1],km:v.km,e:null})}
  return{L:R,e:Math.round(R.reduce((z,x)=>z+(x.e||0),0)*10)/10,inconnu:R.filter(x=>x.e==null)}}
-G.Moteur={CAP,peages,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
+G.Moteur={CAP,note,ajuste,peages,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
 })(typeof window==='undefined'?globalThis:window);

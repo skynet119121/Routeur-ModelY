@@ -4,11 +4,13 @@ const $=i=>document.getElementById(i),M=Moteur,KEY='toutes-bornes-1',esc=s=>Stri
 const num=s=>{const t=String(s??'').trim().replace(',','.').replace('−','-');return /^-?\d+(\.\d+)?$/.test(t)?+t:NaN},fr=(n,d=0)=>n.toLocaleString('fr-FR',{minimumFractionDigits:d,maximumFractionDigits:d}),eur=n=>n.toLocaleString('fr-FR',{style:'currency',currency:'EUR'}),hm=m=>{m=Math.round(m);return m<60?m+' min':Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')};
 const OSRM='https://router.project-osrm.org',GEO='https://data.geopf.fr',LIVE='https://proxy.transport.data.gouv.fr/resource/consolidation-nationale-irve-dynamique';
 const MP=['Hors MultiPass connu','Partenaire annoncé','Testé avec succès','Natif'];
-const F={soc:'80',niv:'1',vmax:'130',mini:'10',fin:'15',val:'60',corr:'0',temp:'',tt:''};
+const F={soc:'80',niv:'1',vmax:'130',mini:'10',fin:'15',val:'',corr:'0',temp:'',tt:''};
 let S={...F,off:{},eur:{},non:{},oui:{}},B,PRIX={},ST=[],L={de:null,via:null,a:null},live=null,liveT=0;
 try{S={...S,...JSON.parse(localStorage.getItem(KEY))}}catch{}
-/* anciens reglages de depart (15 puis 20 euros l'heure) memorises : passent une seule fois a 60 */
-if(!S.v60){if(S.val==='15'||S.val==='20')S.val='60';S.v60=1;delete S.v20}
+/* anciens reglages de depart memorises (15, 20 puis 60 euros l'heure) : passent une seule fois en automatique */
+if(!S.vauto){if(/^(15|20|60)$/.test(S.val))S.val='';S.vauto=1;delete S.v20;delete S.v60}
+/* valeur d'une heure selon la duree de route : 30 euros jusqu'a 2 h, puis monte regulierement jusqu'a 60 euros a 6 h et plus (fatigue) */
+const valeur=min=>Math.round(30+30*Math.max(0,Math.min(1,(min/60-2)/4)));
 const garde=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
 const dit=(t,b)=>{$('msg').textContent=t;$('msg').classList.toggle('bad',!!b)};
 /* une seconde tentative si la connexion est coupee ou si le service a un incident */
@@ -107,14 +109,14 @@ async function arrets(D,bons,P,pres){const{Q,T,et,opt,lieux:{A,Z}}=D;D.essais=[]
    if(!D.cout)for(const[m,o]of O.slice(0,2))for(const q of o.stops.slice(0,2))if(L.length<6)ajoute(M.solve(X,{...p,sauf:new Set([q.i])},m),m,M.note(o,p,m)+3);
    Object.assign(D,{C,X,p,essais:L,refait:fait});return}}}
 async function calcule(){
- if(encours)return;const P={};for(const[k,a,b,l]of[['soc',3,100,'Batterie au départ'],['vmax',80,140,'Vitesse'],['mini',3,40,'Minimum à une borne'],['fin',3,85,'Batterie à l\'arrivée'],['val',0,500,'Valeur du temps'],['corr',-40,80,'Correction']]){P[k]=num($(k).value);if(!(P[k]>=a&&P[k]<=b))return dit(`${l} : entre ${a} et ${b}.`,1)}
+ if(encours)return;const P={};for(const[k,a,b,l]of[['soc',3,100,'Batterie au départ'],['vmax',80,140,'Vitesse'],['mini',3,40,'Minimum à une borne'],['fin',3,85,'Batterie à l\'arrivée'],['val',0,500,'Valeur du temps'],['corr',-40,80,'Correction']]){P[k]=num($(k).value);if(k==='val'&&!$(k).value.trim())continue;if(!(P[k]>=a&&P[k]<=b))return dit(`${l} : entre ${a} et ${b}.`,1)}
  encours=1;for(const k of['de','via','a'])$('s-'+k).innerHTML='';$('go').disabled=true;$('res').hidden=true;const notes=[];
  try{
   dit('Recherche des adresses…');await pret;const A=await lieu('de'),V=await lieu('via'),Z=await lieu('a');if(!A||!Z){dit('Indique un départ et une arrivée.',1);return}
   const quand=$('quand').value?new Date($('quand').value):new Date();
   dit('Calcul de la route, du relief et de la météo…');const pl=direct().catch(()=>null);
   const pts=[A,V,Z].filter(Boolean),r=await js(`${OSRM}/route/v1/driving/${lieux(pts)}?overview=full&geometries=geojson&annotations=duration,distance`);if(r.code!=='Ok')throw Error('route');
-  const base=await prepare(route(r.routes[0],'',null),pts,quand,P);base.lieux={A,V,Z};
+  const base=await prepare(route(r.routes[0],'',null),pts,quand,P);base.lieux={A,V,Z};const auto=!isFinite(P.val);if(auto)P.val=valeur(base.T.min);
   dit('Lecture de l\'état des bornes en direct…');const m=await pl;if(!m)notes.push(`État en direct indisponible : relevé du ${new Date(B.maj).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'})}.`);
   const niv=+S.niv;
   /* autres routes : sans peage, et avec moins de barrieres si le temps perdu vaut l'economie */
@@ -140,7 +142,7 @@ async function calcule(){
   const R=[['Plus rapide',choix(pool,'rapide')],['Moins cher',choix(pool,'prix')],['Optimisé',choix(pool,'opti')]];
   const ici=pool.filter(o=>o.D===base),sans=pool.filter(o=>o.D.nom==='Sans péage'),compare=ici.length&&sans.length?[choix(ici,'opti'),choix(sans,'opti')]:null;
   R.forEach(([,o])=>o.stops.forEach(q=>{const X=o.D.X;q.km=X.C[q.i].km;const z=M.choixSecours(X,q,pres);q.plan=z.plan;q.place=z.place;if(q.plan)q.plan.arriere=X.C[q.plan.j].km<q.km-1.5}));if(R.some(([,o])=>o.stops.some(q=>!q.plan?.sur)))notes.unshift('Attention : au moins un arrêt n\'a pas de secours sûr à portée. Pars plus chargé, accepte plus de bornes ou ajoute une étape.');
-  DER={pres,R,A,V,Z,quand,bons,notes,compare};$('res').hidden=false;montre();dit('');$('res').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+  DER={val:P.val,auto,pres,R,A,V,Z,quand,bons,notes,compare};$('res').hidden=false;montre();dit('');$('res').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
  }catch(e){dit(String(e.message).startsWith('adresse:')?`Adresse introuvable : ${e.message.slice(8)}.`:'Un service de calcul ne répond pas. Vérifie ta connexion et réessaie dans une minute.',1);console.warn(e)}
  finally{encours=0;$('go').disabled=false}
 }
@@ -184,11 +186,11 @@ const tot=o=>`${hm(o.t)}, ${eur(o.e+(o.pe?.e||0))}${o.pe&&!o.pe.inconnu.length?'
 const cout=o=>{const p=o.pe,c=`${eur(o.e)} de recharge`;if(p===undefined)return`<b>${eur(o.e)}</b><span>de recharge, calcul du péage…</span>`;if(!p)return`<b>${eur(o.e)}</b><span>de recharge. Péage : calcul impossible, réessaie.</span>`;
  if(p.inconnu.length)return`<b>Plus de ${eur(o.e+p.e)}</b><span>${c}${p.e?` + ${eur(p.e)} de péage connu`:''}</span><span class="warn">+ péage au prix inconnu (${[...new Set(p.inconnu.map(x=>x.r))].join(', ')})</span>`;
  return`<b>${eur(o.e+p.e)} à payer en route</b><span>${c}${p.L.length?` + ${eur(p.e)} de péage`:', aucun péage repéré'}</span>`};
-function panneau(i){const{R,quand,compare}=DER,o=R[i][1],p=o.pe,val=num(S.val);let t='<h3>Péages</h3>';
+function panneau(i){const{R,quand,compare,val,auto}=DER,o=R[i][1],p=o.pe;let t='<h3>Péages</h3>';
  if(p===undefined)t+='<p>Calcul…</p>';else if(!p)t+='<p class="warn">Prix des péages indisponible. Réessaie dans une minute.</p>';
  else if(!p.L.length)t+=o.D.tr?.peage>=5?`<p class="warn">Environ ${fr(o.D.tr.peage)} km à péage, prix inconnu.</p>`:`<p>${o.D.nom==='Sans péage'?'Aucun : cette route les évite.':'Aucun péage repéré sur ce trajet.'}</p>`;
  else{t+=`<table class="pe"><tbody>${p.L.map(x=>`<tr><td>${esc(x.n.join(' → '))} <span class="muted">${x.r}</span></td><td>${x.e==null?'<span class="warn">inconnu</span>':eur(x.e)}</td></tr>`).join('')}<tr class="t"><td>${p.inconnu.length?'Total connu':'Total'}</td><td>${eur(p.e)}</td></tr></tbody></table>`;}
- if(compare?.[0].pe){const[a,s]=compare,m=s.t-a.t,g=a.e+a.pe.e-s.e,flou=a.pe.inconnu.length,evite=R[2][1].D.nom==='Sans péage';t+=`<div class="cmp"><b>Payer ou éviter ?</b><br>Sans péage, le trajet dure ${m<1?'autant':hm(m)+' de plus'} et coûte ${flou?'au moins ':''}${eur(Math.abs(g))} de ${g>=0?'moins':'plus'}, recharge comprise.${m>=1&&g>0?`<br>Tu gagnes ${flou?'au moins ':''}${eur(g/m*60)} par heure passée en plus. Ton réglage : ${eur(val)} l'heure, donc ${evite?`l'option Optimisé évite le péage${g/m*60<val?' (en comptant aussi la fiabilité des bornes)':''}`:g/m*60>val?'éviter serait rentable, mais les bornes de cette route sont jugées moins bonnes':flou?'l\'outil garde le péage, mais son prix n\'est pas entièrement connu':'mieux vaut payer le péage'}.`:''}</div>`}
+ if(compare?.[0].pe){const[a,s]=compare,m=s.t-a.t,g=a.e+a.pe.e-s.e,flou=a.pe.inconnu.length,evite=R[2][1].D.nom==='Sans péage';t+=`<div class="cmp"><b>Payer ou éviter ?</b><br>Sans péage, le trajet dure ${m<1?'autant':hm(m)+' de plus'} et coûte ${flou?'au moins ':''}${eur(Math.abs(g))} de ${g>=0?'moins':'plus'}, recharge comprise.${m>=1&&g>0?`<br>Tu gagnes ${flou?'au moins ':''}${eur(g/m*60)} par heure passée en plus. ${auto?'Valeur retenue pour un trajet de cette durée':'Ton réglage'} : ${eur(val)} l'heure, donc ${evite?`l'option Optimisé évite le péage${g/m*60<val?' (en comptant aussi la fiabilité des bornes)':''}`:g/m*60>val?'éviter serait rentable, mais les bornes de cette route sont jugées moins bonnes':flou?'l\'outil garde le péage, mais son prix n\'est pas entièrement connu':'mieux vaut payer le péage'}.`:''}</div>`}
  $('peages').innerHTML=t+`<p class="muted">Voiture, tarifs 2026 de Vinci, APRR et AREA.${quand>=new Date(2027,1,1)?' <span class="warn">Les tarifs changent en février : prix à revoir.</span>':''} Les prix de Sanef et des petites sociétés manquent.</p>`}
 
 /* carte : fond IGN, trace passant par les bornes de l'option choisie */

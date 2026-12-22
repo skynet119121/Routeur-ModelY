@@ -1,0 +1,97 @@
+/* Moteur : energie, choix des bornes, calcul des arrets. Aucune dependance, aucun acces reseau. */
+(function(G){
+const CAP=57.475,MASSE=2150,CRR=.009,SCX=.61;
+const COURBE=[[0,154],[5,154],[10,148],[15,133],[20,123],[25,118],[30,115],[35,110],[40,102],[45,92],[50,82],[55,76],[60,68],[65,59],[70,53],[75,47],[80,42],[85,36],[90,28],[100,12]];
+const kw=s=>{for(let i=1;i<COURBE.length;i++)if(s<=COURBE[i][0]){const[a,p]=COURBE[i-1],[b,q]=COURBE[i];return p+(q-p)*(s-a)/(b-a)}return 12};
+const CT={};
+function table(p){if(CT[p])return CT[p];const a=[0];for(let s=0;s<100;s++)a.push(a[s]+CAP/100/Math.min(p*.95,kw(s+.5))*60);return CT[p]=a}
+const dist=(a,b)=>{const c=Math.cos((a[1]+b[1])*Math.PI/360);return Math.hypot((a[0]-b[0])*111.32*c,(a[1]-b[1])*110.57)};
+const aux=T=>.4+(T<20?.075*(20-T):.05*(T-20));
+/* kWh pour km kilometres a v km/h avec dh metres de denivele, a T degres */
+function energie(km,v,dh,T,pluie){
+ if(!(km>0))return 0;const m=v/3.6,rho=353/(273+T);
+ const f=MASSE*9.81*CRR*(pluie?1.12:1)+.5*rho*SCX*m*m,e=(f*km*1000+MASSE*9.81*dh)/3.6e6;
+ return(e>0?e/.9:e*.7)+aux(T)*km/v;
+}
+/* Temps OSRM -> temps reel selon la vitesse : cale sur l'IGN (montagne) et ABRP (autoroute), ecart max 7 % sur 8 trajets */
+const facteur=v=>v<=55?1.25:v>=100?.86:1.25-.39*(v-55)/45;
+/* Trace OSRM -> points cumules {km,min,kwh,x,y,h} */
+function profil(route,opt){
+ const g=route.geometry.coordinates,P=[{x:g[0][0],y:g[0][1],km:0,min:0,brut:0}];let i=1,km=0,min=0,brut=0;
+ for(const l of route.legs){const d=l.annotation.distance,t=l.annotation.duration;
+  for(let k=0;k<d.length&&i<g.length;k++,i++){km+=d[k]/1000;min+=t[k]/60*(t[k]>0?facteur(d[k]/t[k]*3.6):1);brut+=t[k]/60;P.push({x:g[i][0],y:g[i][1],km,min,brut})}
+  P[P.length-1].via=true}
+ /* echantillon regulier */
+ const pas=Math.max(.4,km/1500),Q=[P[0]];
+ for(const p of P)if(p.via||p.km-Q[Q.length-1].km>=pas)Q.push(p);
+ return Q;
+}
+function chargerEnergie(Q,opt){
+ let e=0;Q[0].kwh=0;const k=1+(opt.corr||0)/100;
+ for(let i=1;i<Q.length;i++){const a=Q[i-1],b=Q[i],d=b.km-a.km,t=b.min-a.min;let v=t>0?d/t*60:50;v=Math.max(15,Math.min(opt.vmax||130,v));
+  e+=energie(d,v,(b.h??0)-(a.h??0),opt.temp,opt.pluie)*k;b.kwh=e}
+ return Q;
+}
+/* Stations a moins de R km du trace, avec leur position sur le trajet */
+function corridor(S,Q,R){
+ const g=new Map(),c=.1,key=(x,y)=>Math.floor(x/c)+','+Math.floor(y/c);
+ Q.forEach((p,i)=>{const k=key(p.x,p.y);g.has(k)?g.get(k).push(i):g.set(k,[i])});
+ const w=Math.ceil(R/7),out=[];
+ for(const s of S){let bd=1e9,bi=-1;const cx=Math.floor(s.x/c),cy=Math.floor(s.y/c);
+  for(let a=-w;a<=w;a++)for(let b=-w;b<=w;b++){const l=g.get((cx+a)+','+(cy+b));if(l)for(const i of l){const d=dist([s.x,s.y],[Q[i].x,Q[i].y]);if(d<bd){bd=d;bi=i}}}
+  if(bd<=R)out.push({s,d:bd,i:bi,km:Q[bi].km,ke:Q[bi].kwh,min:Q[bi].min,brut:Q[bi].brut,hr:Q[bi].h})}
+ return out;
+}
+/* Garde au plus max stations, reparties sur tout le trajet */
+function selection(C,L,max){
+ if(C.length<=max)return C.sort((a,b)=>a.km-b.km);
+ const nb=Math.max(4,Math.round(max/4)),B=Array.from({length:nb},()=>[]);
+ for(const c of C)B[Math.min(nb-1,Math.floor(c.km/L*nb))].push(c);
+ const cout=c=>c.d*2.6+Math.max(0,150-c.s.p)*.12+(100-c.s.fiab)*.5+(c.s.ok<2?12:c.s.ok<4?4:0)+c.s.eur*25+(c.s.multi<2?4:0);
+ B.forEach(b=>b.sort((a,c)=>cout(a)-cout(c)));const R=[];
+ for(let r=0;R.length<max&&r<200;r++)for(const b of B)if(b[r]&&R.length<max)R.push(b[r]);
+ return R.sort((a,b)=>a.km-b.km);
+}
+/* M : temps (min) et km entre tous les points. Points : 0 depart, 1..n stations, puis etapes, puis arrivee */
+function solve(M,P,mode){
+ const{t,k,e,C,via,fin}=M,n=C.length,W=mode==='rapide'?[1e-4,1]:mode==='prix'?[1,.002]:[1,P.val/60],pc=x=>x/CAP*100;
+ const pen=s=>mode==='rapide'?(s.ok<2?6:0):mode==='prix'?(s.ok<2?6:0)*W[1]:((100-s.fiab)+(s.ok<2?12:s.ok<4?5:0)+(s.om>=70?10:0)+(s.multi===1?4:s.multi===0?12:0))*W[1];
+ const lab=C.map(()=>({}));let best=null;
+ /* station pleine au moment du calcul : attente probable si on y arrive bientot */
+ const plein=(s,x)=>P.direct&&s.lib===0&&x<90?(mode==='prix'?.15:mode==='rapide'?10:10*W[1]):0;
+ const mini=j=>Math.max(P.mini,P.secours?C[j].sec+3:0);
+ const put=(j,soc,c,l)=>{const a=Math.floor(soc+1e-6);if(a<mini(j))return;const o=lab[j][a];if(!o||c<o.c)lab[j][a]={...l,c,a}};
+ const end=(soc,c,l)=>{if(soc+1e-6<P.fin)return;if(!best||c<best.c)best={...l,c,a:soc}};
+ end(P.soc-pc(e(0,fin)),t(0,fin)*W[1],{t:t(0,fin),e:0,prev:null});
+ for(let j=0;j<n;j++){const x=t(0,j+1);if(x<1e8)put(j,P.soc-pc(e(0,j+1)),x*W[1],{t:x,e:0,prev:null})}
+ for(let i=0;i<n;i++){const s=C[i].s,ct=table(s.p),L=Object.values(lab[i]);if(!L.length)continue;const sorties=[],te=t(i+1,fin),ee=pc(e(i+1,fin));
+  for(let j=i+1;j<n;j++){if(C[j].km-C[i].km<8)continue;const x=t(i+1,j+1);if(x<1e8)sorties.push([j,x,pc(e(i+1,j+1))])}
+  for(let d=20;d<=P.max;d++){let b=null;
+   for(const l of L){if(d-l.a<5)continue;const m=ct[d]-ct[l.a],eu=(d-l.a)/100*CAP*s.eur,c=l.c+(m+5)*W[1]+eu*W[0]+pen(s)+plein(s,l.t);if(!b||c<b.c)b={c,t:l.t+m+5,e:l.e+eu,l,m,eu}}
+   if(!b)continue;const prev={i,s,d,a:b.l.a,m:b.m,e:b.eu,at:b.l.t,prev:b.l.prev};
+   end(d-ee,b.c+te*W[1],{t:b.t+te,e:b.e,prev});
+   for(const[j,x,q]of sorties)if(d-q>=P.mini)put(j,d-q,b.c+x*W[1],{t:b.t+x,e:b.e,prev});
+  }}
+ if(!best)return null;const stops=[];for(let q=best.prev;q;q=q.prev)stops.unshift(q);return{t:best.t,e:best.e,a:best.a,stops};
+}
+/* Assemble temps, distances et energies. D, K : matrices OSRM (s, m) */
+function matrice(D,K,C,Q,etapes,opt){
+ const n=C.length,N=n+2+etapes.length,fin=N-1,L=Q[Q.length-1],cor=1+(opt.corr||0)/100;
+ const pos=i=>i===0?Q[0]:i<=n?{km:C[i-1].km,kwh:C[i-1].ke,h:C[i-1].hr,min:C[i-1].min,brut:C[i-1].brut}:i===fin?L:etapes[i-n-1];
+ const alt=i=>i>0&&i<=n?C[i-1].s.alt??pos(i).h:pos(i).h;
+ const passage=(a,b)=>{const r=[a];etapes.forEach((v,q)=>{if(v.km>pos(a).km+.5&&v.km<pos(b).km-.5)r.push(n+1+q)});r.push(b);return r};
+ const somme=(X,a,b,u)=>{const r=passage(a,b);let z=0;for(let i=1;i<r.length;i++){const v=X[r[i-1]][r[i]];if(v==null)return 1e9;z+=v*u}return z};
+ const t=(a,b)=>{const z=somme(D,a,b,1/60);if(z>1e6)return 1e9;const p=pos(a),r=pos(b);return Math.max(0,r.min-p.min)+Math.max(0,z-(r.brut-p.brut))*1.15},k=(a,b)=>somme(K,a,b,.001);
+ const memo=new Float32Array(N*N).fill(-1);
+ /* energie du trace entre les deux projections, plus le detour a 70 km/h et l'ecart d'altitude */
+ const e=(a,b)=>{const q=a*N+b;if(memo[q]>=0)return memo[q];const p=pos(a),r=pos(b),kk=k(a,b);let v;
+  if(kk>1e5)v=1e9;else{const base=Math.max(0,r.kwh-p.kwh),det=Math.max(0,kk-(r.km-p.km));const ha=(alt(a)??0)-(p.h??0),hb=(alt(b)??0)-(r.h??0);
+   v=Math.max(base+energie(det,70,0,opt.temp,opt.pluie)*cor+(hb>0?hb/.9:hb*.7)*MASSE*9.81/3.6e6-(ha>0?ha*.7:ha/.9)*MASSE*9.81/3.6e6,kk*.03)}
+  return memo[q]=v};
+ /* trajet direct station -> station de secours, sans passer par le trace */
+ const direct=(a,b)=>{const kk=(K[a][b]??1e9)/1000,t0=(D[a][b]??1e9)/60,tt=t0*facteur(kk/t0*60||50);if(kk>1e5)return 1e9;const dh=(alt(b)??0)-(alt(a)??0);return energie(kk,Math.max(30,Math.min(opt.vmax||130,kk/tt*60||50)),dh+8*kk*.3,opt.temp,opt.pluie)*cor};
+ C.forEach((c,i)=>{c.sec=1e9;c.plan=null;C.forEach((o,j)=>{if(i===j||o.s.ok<1||dist([c.s.x,c.s.y],[o.s.x,o.s.y])<.05&&o.s.n===c.s.n)return;const v=direct(i+1,j+1)/CAP*100+(o.s.ok<2?1.5:0);if(v<c.sec){c.sec=v;c.plan={s:o.s,km:K[i+1][j+1]/1000,pct:v}}})});
+ return{t,k,e,C,via:etapes,fin};
+}
+G.Moteur={CAP,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
+})(typeof window==='undefined'?globalThis:window);

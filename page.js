@@ -4,11 +4,11 @@ const $=i=>document.getElementById(i),M=Moteur,KEY='toutes-bornes-1',esc=s=>Stri
 const num=s=>{const t=String(s??'').trim().replace(',','.').replace('−','-');return /^-?\d+(\.\d+)?$/.test(t)?+t:NaN},fr=(n,d=0)=>n.toLocaleString('fr-FR',{minimumFractionDigits:d,maximumFractionDigits:d}),eur=n=>n.toLocaleString('fr-FR',{style:'currency',currency:'EUR'}),hm=m=>{m=Math.round(m);return m<60?m+' min':Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')};
 const OSRM='https://router.project-osrm.org',GEO='https://data.geopf.fr',LIVE='https://proxy.transport.data.gouv.fr/resource/consolidation-nationale-irve-dynamique';
 const MP=['Hors MultiPass connu','Partenaire annoncé','Testé avec succès','Natif'];
-const F={soc:'80',niv:'1',vmax:'130',mini:'10',fin:'15',val:'20',corr:'0',temp:'',tt:''};
+const F={soc:'80',niv:'1',vmax:'130',mini:'10',fin:'15',val:'60',corr:'0',temp:'',tt:''};
 let S={...F,off:{},eur:{},non:{},oui:{}},B,PRIX={},ST=[],L={de:null,via:null,a:null},live=null,liveT=0;
 try{S={...S,...JSON.parse(localStorage.getItem(KEY))}}catch{}
-/* ancien reglage de depart (15 euros l'heure) memorise : passe une seule fois a 20 */
-if(!S.v20){if(S.val==='15')S.val='20';S.v20=1}
+/* anciens reglages de depart (15 puis 20 euros l'heure) memorises : passent une seule fois a 60 */
+if(!S.v60){if(S.val==='15'||S.val==='20')S.val='60';S.v60=1;delete S.v20}
 const garde=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
 const dit=(t,b)=>{$('msg').textContent=t;$('msg').classList.toggle('bad',!!b)};
 /* une seconde tentative si la connexion est coupee ou si le service a un incident */

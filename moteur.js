@@ -94,29 +94,31 @@ function regles(P,mode){
 /* Note d'un trajet complet, peage compris : sert a comparer des routes differentes. Le plus petit gagne. */
 function note(o,P,mode,peage=0){const{W,pen,plein}=regles(P,mode);return o.t*W[1]+(o.e+peage)*W[0]+o.stops.reduce((z,q)=>z+pen(q.s)+plein(q.s,q.at),0)}
 /* Trajet reel plus long que prevu (T : un {km,min} par troncon entre arrets) : ajoute les kilometres, la charge et le temps qui manquent. Faux si la batterie ou le secours ne suivent plus */
-function ajuste(o,X,P,T){const S=o.stops,h=100/CAP;let retard=0,pris=null;
+function ajuste(o,X,P,T){const S=o.stops,h=100/CAP;let retard=0,pris=null;const plus=(q,m)=>{const a=Math.max(q.rep||0,q.m+5);q.m+=m;retard+=Math.max(q.rep||0,q.m+5)-a};
  for(let n=0;n<=S.length;n++){const q=S[n],a=n?S[n-1].i+1:0,b=q?q.i+1:X.fin,x=Math.max(0,T[n].km-X.k(a,b)),z=x>.5?Math.ceil(X.e(a,b)*h/X.k(a,b)*x):0;
-  if(z&&pris){const ct=table(pris.s.p),d=pris.d+z;if(d>100)return false;const m=ct[d]-ct[pris.d],eu=z/100*CAP*pris.s.eur;pris.d=d;pris.m+=m;pris.e+=eu;o.e+=eu;retard+=m}
+  if(z&&pris){const ct=table(pris.s.p),d=pris.d+z;if(d>100)return false;const m=ct[d]-ct[pris.d],eu=z/100*CAP*pris.s.eur;pris.d=d;pris.e+=eu;o.e+=eu;plus(pris,m)}
   retard+=Math.max(0,T[n].min-X.t(a,b));
-  if(q){q.at+=retard;if(z&&!pris){const c=X.C[q.i],a2=q.a-z,ct=table(q.s.p);if(a2<Math.max(P.mini,P.secours===2?c.sec+MARGE:P.secours?c.sec1+3:0))return false;const m=ct[q.a]-ct[a2],eu=z/100*CAP*q.s.eur;q.a=a2;q.m+=m;q.e+=eu;o.e+=eu;retard+=m}pris=q}
+  if(q){q.at+=retard;if(z&&!pris){const c=X.C[q.i],a2=q.a-z,ct=table(q.s.p);if(a2<Math.max(P.mini,P.secours===2?c.sec+MARGE:P.secours?c.sec1+3:0))return false;const m=ct[q.a]-ct[a2],eu=z/100*CAP*q.s.eur;q.a=a2;q.e+=eu;o.e+=eu;plus(q,m)}pris=q}
   else if(z&&!pris){o.a-=z;if(o.a<P.fin)return false}}
  o.t+=retard;return true}
-/* M : temps (min) et km entre tous les points. Points : 0 depart, 1..n stations, puis etapes, puis arrivee. P.sauf : arrets exclus */
+/* M : temps (min) et km entre tous les points. Points : 0 depart, 1..n stations, puis etapes, puis arrivee. P.sauf : arrets exclus.
+   P.repas = {dur, F:[[debut,fin]], ok(i,t)} : un repas de dur minutes par periode F, pris a un arrêt pendant la charge. lab[i][r] : r repas deja pris */
 function solve(M,P,mode){
  const{t,k,e,C,via,fin}=M,n=C.length,{W,pen,plein}=regles(P,mode),pc=x=>x/CAP*100;
- const lab=C.map(()=>({}));let best=null;
+ const rep=P.repas,nr=rep?rep.F.length:0,lab=C.map(()=>Array.from({length:nr+1},()=>({})));let best=null;
  const mini=j=>Math.max(P.mini,P.secours===2?C[j].sec+MARGE:P.secours?C[j].sec1+3:0);
- const put=(j,soc,c,l)=>{const a=Math.floor(soc+1e-6);if(C[j].relais||P.sauf?.has(j)||a<mini(j))return;const o=lab[j][a];if(!o||c<o.c)lab[j][a]={...l,c,a}};
- const end=(soc,c,l)=>{if(soc+1e-6<P.fin)return;if(!best||c<best.c)best={...l,c,a:soc}};
- end(P.soc-pc(e(0,fin)),t(0,fin)*W[1],{t:t(0,fin),e:0,prev:null});
- for(let j=0;j<n;j++){const x=t(0,j+1);if(x<1e8)put(j,P.soc-pc(e(0,j+1)),x*W[1],{t:x,e:0,prev:null})}
- for(let i=0;i<n;i++){const s=C[i].s,ct=table(s.p),L=Object.values(lab[i]);if(!L.length)continue;const sorties=[],te=t(i+1,fin),ee=pc(e(i+1,fin));
+ const put=(j,soc,c,l)=>{const a=Math.floor(soc+1e-6);if(C[j].relais||P.sauf?.has(j)||a<mini(j))return;const o=lab[j][l.r][a];if(!o||c<o.c)lab[j][l.r][a]={...l,c,a}};
+ const end=(soc,c,l)=>{if(soc+1e-6<P.fin||l.r<nr)return;if(!best||c<best.c)best={...l,c,a:soc}};
+ end(P.soc-pc(e(0,fin)),t(0,fin)*W[1],{t:t(0,fin),e:0,r:0,prev:null});
+ for(let j=0;j<n;j++){const x=t(0,j+1);if(x<1e8)put(j,P.soc-pc(e(0,j+1)),x*W[1],{t:x,e:0,r:0,prev:null})}
+ for(let i=0;i<n;i++){const s=C[i].s,ct=table(s.p),L=lab[i].flatMap(o=>Object.values(o));if(!L.length)continue;const sorties=[],te=t(i+1,fin),ee=pc(e(i+1,fin));
   for(let j=i+1;j<n;j++){if(C[j].km-C[i].km<8)continue;const x=t(i+1,j+1);if(x<1e8)sorties.push([j,x,pc(e(i+1,j+1))])}
-  for(let d=20;d<=P.max;d++){let b=null;
-   for(const l of L){if(d-l.a<5)continue;const m=ct[d]-ct[l.a],eu=(d-l.a)/100*CAP*s.eur,c=l.c+(m+5)*W[1]+eu*W[0]+pen(s)+plein(s,l.t);if(!b||c<b.c)b={c,t:l.t+m+5,e:l.e+eu,l,m,eu}}
-   if(!b)continue;const prev={i,s,d,a:b.l.a,m:b.m,e:b.eu,at:b.l.t,prev:b.l.prev};
-   end(d-ee,b.c+te*W[1],{t:b.t+te,e:b.e,prev});
-   for(const[j,x,q]of sorties)if(d-q>=P.mini)put(j,d-q,b.c+x*W[1],{t:b.t+x,e:b.e,prev});
+  for(let d=20;d<=P.max;d++){const N=[];
+   for(const l of L){if(d-l.a<5)continue;const m=ct[d]-ct[l.a],eu=(d-l.a)/100*CAP*s.eur,f=l.r<nr&&rep.F[l.r],mange=f&&l.t>=f[0]&&l.t<=f[1]&&rep.ok(i,l.t);
+    for(let z=0;z<=(mange?1:0);z++){const w=z?Math.max(rep.dur,m+5):m+5,c=l.c+w*W[1]+eu*W[0]+pen(s)+plein(s,l.t),n=l.r+z;if(!N[n]||c<N[n].c)N[n]={c,t:l.t+w,e:l.e+eu,l,m,eu,z}}}
+   N.forEach((b,n)=>{const prev={i,s,d,a:b.l.a,m:b.m,e:b.eu,at:b.l.t,prev:b.l.prev};if(b.z)prev.rep=rep.dur;
+    end(d-ee,b.c+te*W[1],{t:b.t+te,e:b.e,r:n,prev});
+    for(const[j,x,q]of sorties)if(d-q>=P.mini)put(j,d-q,b.c+x*W[1],{t:b.t+x,e:b.e,r:n,prev})});
   }}
  if(!best)return null;const stops=[];for(let q=best.prev;q;q=q.prev)stops.unshift(q);return{t:best.t,e:best.e,a:best.a,stops};
 }
@@ -173,5 +175,16 @@ function peages(g,P,vit,quand){
   const w=G[k-1];if(w&&!w.bar&&(c=prix(w.i,v.i))!=null){R.push({n:[nom(w.i),nom(v.i)],r:P.g[v.i][1],km:w.km,e:c});continue}
   R.push({n:[nom(v.i)],r:P.g[v.i][1],km:v.km,e:null})}
  return{L:R,e:Math.round(R.reduce((z,x)=>z+(x.e||0),0)*10)/10,inconnu:R.filter(x=>x.e==null)}}
-G.Moteur={CAP,note,ajuste,peages,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
+/* Horaires OpenStreetMap : ouvert de d (Date) pendant dur minutes ? vrai, faux, ou null si inconnu ou trop complique */
+function ferie(d){const y=d.getFullYear(),a=y%19,b=y/100|0,c=y%100,e=(19*a+b-(b/4|0)-((b-((b+8)/25|0)+1)/3|0)+15)%30,f=(32+2*(b%4)+2*(c/4|0)-e-c%4)%7,g=(a+11*e+22*f)/451|0,n=e+f-7*g+114,p=new Date(y,(n/31|0)-1,n%31+1),j=Math.round((new Date(y,d.getMonth(),d.getDate())-p)/864e5);
+ return[1,39,50].includes(j)||['1/1','1/5','8/5','14/7','15/8','1/11','11/11','25/12'].includes(d.getDate()+'/'+(d.getMonth()+1))}
+function ouvert(h,d,dur=0){if(!h)return null;h=h.trim();const fer=ferie(d);if(h==='24/7')return fer?null:true;
+ const N=['Su','Mo','Tu','We','Th','Fr','Sa'],J=d.getDay(),t0=d.getHours()*60+d.getMinutes();let T=null,ph=0,vu=0;
+ for(const R of h.replace(/,\s*(?=(?:Mo|Tu|We|Th|Fr|Sa|Su)[^;]*?\d\d:)(?<=\d\s*,\s*)/g,';').split(';')){const x=R.trim();if(!x)continue;
+  const m=/^((?:(?:Mo|Tu|We|Th|Fr|Sa|Su|PH|SH)(?:\s*-\s*(?:Mo|Tu|We|Th|Fr|Sa|Su))?\s*,?\s*)*):?\s*(off|closed|\d\d?:\d\d\s*-\s*\d\d?:\d\d(?:\s*,\s*\d\d?:\d\d\s*-\s*\d\d?:\d\d)*)$/.exec(x);if(!m)return null;
+  let mien=!m[1].trim(),pH=0;for(const k of m[1].split(',')){const[a,b]=k.trim().split(/\s*-\s*/);if(!a)continue;if(a==='PH'){pH=1;continue}if(a==='SH')continue;const u=N.indexOf(a),v=b?N.indexOf(b):u;if(u<=v?J>=u&&J<=v:J>=u||J<=v)mien=1}
+  const P=/^[oc]/.test(m[2])?[]:m[2].split(',').map(k=>k.split('-').map(z=>{const[H,M]=z.trim().split(':');return H*60+ +M}));
+  if(pH&&fer){T=P;ph=1}else if(mien&&!ph){T=P}vu=1}
+ if(!vu||fer&&!ph)return null;if(!T)return false;return T.some(([a,b])=>t0>=a&&t0+dur<=(b<=a?b+1440:b))}
+G.Moteur={CAP,note,ajuste,ouvert,peages,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
 })(typeof window==='undefined'?globalThis:window);

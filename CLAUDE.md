@@ -1,0 +1,51 @@
+# Routeur toutes bornes
+
+Site web qui planifie les trajets en France d'une Tesla Model Y Standard avec toutes les bornes rapides, pas seulement celles de Tesla. En ligne : https://skynet119121.github.io/Routeur-ModelY/
+
+## Comment travailler avec l'utilisateur
+
+- Débutant complet, sur iPad et iPhone. Répondre en français, sans jargon. Ne jamais lui demander de taper une commande ; pour un réglage, donner le lien direct et les boutons à toucher.
+- Être un contradicteur rigoureux : risques et hypothèses fragiles d'abord, puis ce qui tient. Trancher, sans flatterie.
+- Toute affirmation factuelle a une source avec lien. Sinon, dire « je ne sais pas ».
+- Dire ce qui a été testé, ce qui ne l'a pas été, et corriger ses erreurs ouvertement.
+
+## Ce que l'outil doit respecter
+
+- Trois options par trajet : plus rapide, moins cher, optimisé (prix, temps et fiabilité).
+- Bornes compatibles avec Tesla MultiPass. Une compatibilité non prouvée est signalée, jamais présentée comme sûre.
+- Chaque arrêt garde assez de batterie pour rejoindre une borne de secours. Si c'est impossible, avertir.
+- Ne jamais inventer un prix, un état ou une fiabilité : afficher la source, ou « supposé », « non déclaré », « non mesurable ».
+- Doit rester lisible sur iPhone (390 px) et fonctionner dans Safari.
+
+## Fichiers
+
+- `index.html`, `page.js` : la page et la carte. `moteur.js` : énergie et choix des arrêts, sans accès réseau.
+- `bornes.json`, `historique.json` : produits par `outil/collecte.py`. Ne pas les modifier à la main.
+- `prix.json` : prix trouvés sur le web, avec source et date. `carte/` : Leaflet 1.9.4, ne pas modifier.
+- Pas d'étape de construction ni de dépendance à installer.
+
+## Automatismes
+
+- Un envoi sur `main` remet le site en ligne (`.github/workflows/maj.yml`). Ce même fichier relève les bornes chaque jour et enregistre le résultat sur `main` : toujours récupérer `main` avant d'envoyer.
+- Une session Claude séparée met à jour `prix.json` chaque lundi.
+
+## Vérifier une modification
+
+- `moteur.js` : `node outil/test_moteur.js` doit afficher « ecarts 0 ».
+- `prix.json` : `python3 -I outil/verifier_prix.py ANCIEN prix.json` doit afficher « OK ».
+- La page : servir le dossier en local, puis calculer dans un navigateur à 390 px un trajet de montagne (Toulouse → Le Puy-en-Velay) et un long trajet (Lille → Nice).
+- Après l'envoi : vérifier que la mise en ligne a réussi, puis essayer le vrai site.
+
+## Pièges déjà rencontrés
+
+- Base nationale : Electra et Ionity s'y déclarent « accès réservé » et Engie Vianeo « deux-roues », à tort. Ne pas filtrer là-dessus.
+- Tarifs « par défaut : 0.4667€ » ou « 0.4916 » : hors taxes, ajouter 20 %.
+- Tesla, Izivia et d'autres ne déclarent aucune panne : leur 100 % ne prouve rien.
+- Les durées d'OSRM sont trop longues sur autoroute et trop courtes en montagne : la fonction `facteur` les corrige, calée sur l'IGN et ABRP.
+- Safari lit mal les dates avec un espace : remplacer l'espace par « T ».
+- OSRM : 100 points au plus par matrice, environ une requête par seconde.
+- Open-Meteo refuse souvent les serveurs de Claude (erreur 429) : la météo réelle n'a pas été testée depuis ici.
+
+## Vie privée
+
+Ce dépôt est public. Ne jamais y écrire de nom, d'adresse, d'e-mail, de trajet personnel ni de clé d'accès.

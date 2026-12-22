@@ -1,0 +1,12 @@
+/* Compare le moteur a un calcul exhaustif sur 150 trajets simules. Usage : node outil/test_moteur.js */
+require('../moteur.js');const M=Moteur;let bad=0,nr=0,s=7;const r=()=>(s=(s*16807)%2147483647)/2147483647;
+for(let q=0;q<150;q++){const L=150+r()*350,n=4+Math.floor(r()*9);const C=Array.from({length:n},()=>({km:5+r()*(L-10),x:r()*6})).sort((a,b)=>a.km-b.km);C.forEach((c,i)=>c.s={p:[50,150,300][i%3],eur:.3+r()*.4,ok:4,fiab:95,multi:2,om:0});
+ C.forEach(c=>c.sec=r()*12);const pos=i=>i===0?{km:0,x:0}:i<=n?C[i-1]:{km:L,x:0},k=(a,b)=>pos(b).km-pos(a).km+pos(a).x+pos(b).x,t=(a,b)=>k(a,b)*.7,e=(a,b)=>k(a,b)*(.15+.04*Math.abs(Math.sin(a*7+b)));
+ const P={soc:40+r()*60,mini:10,fin:15,val:15,max:90,secours:1},m={t,k,e,C,fin:n+1,via:[]},pc=x=>x/M.CAP*100;let bt=1e9,be=1e9;if(P.soc-pc(e(0,n+1))>=15){bt=t(0,n+1);be=0}
+ const mi=j=>Math.max(10,C[j].sec+3),ch=(i,a,d)=>{const c=M.table(C[i].s.p);return[c[d]-c[Math.floor(a)]+5,(d-a)/100*M.CAP*C[i].s.eur]};
+ const go=(i,a,T,E,z)=>{if(a<mi(i))return;for(let d=Math.max(20,Math.ceil(a)+5);d<=90;d+=z?1:1){const[mm,ee]=ch(i,a,d);if(d-pc(e(i+1,n+1))>=15){bt=Math.min(bt,T+mm+t(i+1,n+1));be=Math.min(be,E+ee);if(1)break}}
+  if(z<2)for(let d=Math.max(20,Math.ceil(a)+5);d<=90;d+=2){const[mm,ee]=ch(i,a,d);for(let j=i+1;j<n;j++)if(C[j].km-C[i].km>=8)go(j,d-pc(e(i+1,j+1)),T+mm+t(i+1,j+1),E+ee,z+1)}};
+ for(let i=0;i<n;i++)go(i,P.soc-pc(e(0,i+1)),t(0,i+1),0,1);
+ const a=M.solve(m,P,'rapide'),b=M.solve(m,P,'prix');nr++;
+ if(bt<1e8&&!a||a&&(a.t>bt+2||b.e>be+.6||a.stops.some(x=>x.a<mi(x.i)-1e-6)||a.a<15-1e-6)){bad++;console.log(q,a&&a.t.toFixed(1),bt.toFixed(1),b&&b.e.toFixed(2),be.toFixed(2))}}
+console.log('cas',nr,'ecarts',bad);process.exit(bad?1:0)

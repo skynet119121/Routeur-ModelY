@@ -12,11 +12,8 @@ permissions:
 concurrency:
   group: site
 jobs:
-  site:
+  preparer:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - name: Relever les bornes
@@ -32,5 +29,18 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
-      - id: pages
+  publier:
+    needs: preparer
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.un.outputs.page_url || steps.deux.outputs.page_url }}
+    steps:
+      - id: un
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - if: steps.un.outcome == 'failure'
+        run: sleep 30
+      - id: deux
+        if: steps.un.outcome == 'failure'
         uses: actions/deploy-pages@v4

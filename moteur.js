@@ -1,10 +1,20 @@
 /* Moteur : energie, choix des bornes, calcul des arrets. Aucune dependance, aucun acces reseau. */
 (function(G){
 /* secours sur : arriver avec MARGE % meme si la consommation depasse la prevision de 25 % ; PRES : km a ne pas depasser si possible */
-const MARGE=8,ALEA=1.25,PRES=30,CAP=57.475,MASSE=2150,CRR=.009,SCX=.61;
-const COURBE=[[0,154],[5,154],[10,148],[15,133],[20,123],[25,118],[30,115],[35,110],[40,102],[45,92],[50,82],[55,76],[60,68],[65,59],[70,53],[75,47],[80,42],[85,36],[90,28],[100,12]];
-const kw=s=>{for(let i=1;i<COURBE.length;i++)if(s<=COURBE[i][0]){const[a,p]=COURBE[i-1],[b,q]=COURBE[i];return p+(q-p)*(s-a)/(b-a)}return 12};
-const CT={};
+const MARGE=8,ALEA=1.25,PRES=30,CRR=.009;
+/* Vehicules. cap : kWh utilisables ; masse : a vide + 256 kg ; scx : resistance a l'air ; k : ajustement pour ne pas passer sous la consommation EVKX a 120 km/h ; max : charge conseillee pour une longue pause ; c : [%, kW] sur borne puissante.
+   y-std : cale sur ABRP. Autres : capacites EV Database (valeur prudente), courbes et consommations EVKX, poids Tesla et EVKX. k Performance : ecart d'autonomie WLTP */
+const C_YLR=[[0,100],[5,108],[10,240],[15,200],[20,183],[25,167],[30,154],[40,128],[50,105],[60,84],[70,71],[80,60],[85,48],[90,39],[95,30],[100,13]],C_3LR=[[0,100],[5,108],[10,245],[15,245],[20,228],[30,184],[40,140],[50,96],[60,78],[70,62],[80,45],[90,30],[100,13]];
+const VEH={'y-std':{nom:'Model Y Propulsion ou Standard, petite batterie',cap:57.475,masse:2150,scx:.61,k:1,max:100,c:[[0,154],[5,154],[10,148],[15,133],[20,123],[25,118],[30,115],[35,110],[40,102],[45,92],[50,82],[55,76],[60,68],[65,59],[70,53],[75,47],[80,42],[85,36],[90,28],[100,12]]},
+ 'y-lr':{nom:'Model Y Grande Autonomie, Propulsion ou Intégrale',cap:75,masse:2260,scx:.61,k:1.03,max:90,c:C_YLR},
+ 'y-perf':{nom:'Model Y Performance',cap:75,masse:2290,scx:.61,k:1.05,max:90,c:C_YLR},
+ '3-std':{nom:'Model 3 Propulsion, petite batterie',cap:57.5,masse:2016,scx:.51,k:1.04,max:100,c:[[0,50],[2,74],[5,110],[10,165],[15,141],[20,129],[30,120],[40,104],[50,86],[60,68],[70,53],[80,43],[90,34],[100,5]]},
+ '3-lr':{nom:'Model 3 Grande Autonomie, Propulsion ou Intégrale',cap:75,masse:2100,scx:.51,k:1.05,max:90,c:C_3LR},
+ '3-perf':{nom:'Model 3 Performance',cap:75,masse:2100,scx:.51,k:1.1,max:90,c:C_3LR}};
+let CAP,MASSE,SCX,KV,COURBE,CT;
+function vehicule(id){const v=VEH[id];if(!v)throw Error('vehicule');CAP=v.cap;MASSE=v.masse;SCX=v.scx;KV=v.k;COURBE=v.c;CT={};return v}
+vehicule('y-std');
+const kw=s=>{for(let i=1;i<COURBE.length;i++)if(s<=COURBE[i][0]){const[a,p]=COURBE[i-1],[b,q]=COURBE[i];return p+(q-p)*(s-a)/(b-a)}return COURBE[COURBE.length-1][1]};
 function table(p){if(CT[p])return CT[p];const a=[0];for(let s=0;s<100;s++)a.push(a[s]+CAP/100/Math.min(p*.95,kw(s+.5))*60);return CT[p]=a}
 const dist=(a,b)=>{const c=Math.cos((a[1]+b[1])*Math.PI/360);return Math.hypot((a[0]-b[0])*111.32*c,(a[1]-b[1])*110.57)};
 const aux=T=>.4+(T<20?.075*(20-T):.05*(T-20));
@@ -12,7 +22,7 @@ const aux=T=>.4+(T<20?.075*(20-T):.05*(T-20));
 function energie(km,v,dh,T,pluie,vent=0){
  if(!(km>0))return 0;const m=v/3.6,rho=353/(273+T),w=m+vent/3.6;
  const f=MASSE*9.81*CRR*(pluie?1.12:1)+.5*rho*SCX*w*Math.abs(w),e=(f*km*1000+MASSE*9.81*dh)/3.6e6;
- return(e>0?e/.9:e*.7)+aux(T)*km/v;
+ return(e>0?e/.9*KV:e*.7)+aux(T)*km/v;
 }
 /* Temps OSRM -> temps reel selon la vitesse : cale sur l'IGN (montagne) et ABRP (autoroute), ecart max 7 % sur 8 trajets */
 const facteur=v=>v<=55?1.25:v>=100?.86:1.25-.39*(v-55)/45;
@@ -186,5 +196,5 @@ function ouvert(h,d,dur=0){if(!h)return null;h=h.trim();const fer=ferie(d);if(h=
   const P=/^[oc]/.test(m[2])?[]:m[2].split(',').map(k=>k.split('-').map(z=>{const[H,M]=z.trim().split(':');return H*60+ +M}));
   if(pH&&fer){T=P;ph=1}else if(mien&&!ph){T=P}vu=1}
  if(!vu||fer&&!ph)return null;if(!T)return false;return T.some(([a,b])=>t0>=a&&t0+dur<=(b<=a?b+1440:b))}
-G.Moteur={CAP,note,ajuste,ouvert,peages,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
+G.Moteur={get CAP(){return CAP},VEH,vehicule,note,ajuste,ouvert,peages,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
 })(typeof window==='undefined'?globalThis:window);

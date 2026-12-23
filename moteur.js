@@ -5,12 +5,12 @@ const MARGE=8,ALEA=1.25,PRES=30,CRR=.009;
 /* Vehicules. cap : kWh utilisables ; masse : a vide + 256 kg ; scx : resistance a l'air ; k : ajustement pour ne pas passer sous la consommation EVKX a 120 km/h ; max : charge conseillee pour une longue pause ; c : [%, kW] sur borne puissante.
    y-std : cale sur ABRP. Autres : capacites EV Database (valeur prudente), courbes et consommations EVKX, poids Tesla et EVKX. k Performance : ecart d'autonomie WLTP */
 const C_YLR=[[0,100],[5,108],[10,240],[15,200],[20,183],[25,167],[30,154],[40,128],[50,105],[60,84],[70,71],[80,60],[85,48],[90,39],[95,30],[100,13]],C_3LR=[[0,100],[5,108],[10,245],[15,245],[20,228],[30,184],[40,140],[50,96],[60,78],[70,62],[80,45],[90,30],[100,13]];
-const VEH={'y-std':{nom:'Model Y Propulsion ou Standard, petite batterie',cap:57.475,masse:2150,scx:.61,k:1,max:100,c:[[0,154],[5,154],[10,148],[15,133],[20,123],[25,118],[30,115],[35,110],[40,102],[45,92],[50,82],[55,76],[60,68],[65,59],[70,53],[75,47],[80,42],[85,36],[90,28],[100,12]]},
- 'y-lr':{nom:'Model Y Grande Autonomie, Propulsion ou Intégrale',cap:75,masse:2260,scx:.61,k:1.03,max:90,c:C_YLR},
- 'y-perf':{nom:'Model Y Performance',cap:75,masse:2290,scx:.61,k:1.05,max:90,c:C_YLR},
- '3-std':{nom:'Model 3 Propulsion, petite batterie',cap:57.5,masse:2016,scx:.51,k:1.04,max:100,c:[[0,50],[2,74],[5,110],[10,165],[15,141],[20,129],[30,120],[40,104],[50,86],[60,68],[70,53],[80,43],[90,34],[100,5]]},
- '3-lr':{nom:'Model 3 Grande Autonomie, Propulsion ou Intégrale',cap:75,masse:2100,scx:.51,k:1.05,max:90,c:C_3LR},
- '3-perf':{nom:'Model 3 Performance',cap:75,masse:2100,scx:.51,k:1.1,max:90,c:C_3LR}};
+const VEH={'y-std':{nom:'Model Y Propulsion (57 kWh)',cap:57.475,masse:2150,scx:.61,k:1,max:100,c:[[0,154],[5,154],[10,148],[15,133],[20,123],[25,118],[30,115],[35,110],[40,102],[45,92],[50,82],[55,76],[60,68],[65,59],[70,53],[75,47],[80,42],[85,36],[90,28],[100,12]]},
+ 'y-lr':{nom:'Model Y Grande Autonomie (75 kWh)',cap:75,masse:2260,scx:.61,k:1.03,max:90,c:C_YLR},
+ 'y-perf':{nom:'Model Y Performance (75 kWh)',cap:75,masse:2290,scx:.61,k:1.05,max:90,c:C_YLR},
+ '3-std':{nom:'Model 3 Propulsion (57 kWh)',cap:57.5,masse:2016,scx:.51,k:1.04,max:100,c:[[0,50],[2,74],[5,110],[10,165],[15,141],[20,129],[30,120],[40,104],[50,86],[60,68],[70,53],[80,43],[90,34],[100,5]]},
+ '3-lr':{nom:'Model 3 Grande Autonomie (75 kWh)',cap:75,masse:2100,scx:.51,k:1.05,max:90,c:C_3LR},
+ '3-perf':{nom:'Model 3 Performance (75 kWh)',cap:75,masse:2100,scx:.51,k:1.1,max:90,c:C_3LR}};
 let CAP,MASSE,SCX,KV,COURBE,CT;
 function vehicule(id){const v=VEH[id];if(!v)throw Error('vehicule');CAP=v.cap;MASSE=v.masse;SCX=v.scx;KV=v.k;COURBE=v.c;CT={};return v}
 vehicule('y-std');

@@ -16,6 +16,8 @@ function vehicule(id){const v=VEH[id];if(!v)throw Error('vehicule');CAP=v.cap;MA
 vehicule('y-std');
 const kw=s=>{for(let i=1;i<COURBE.length;i++)if(s<=COURBE[i][0]){const[a,p]=COURBE[i-1],[b,q]=COURBE[i];return p+(q-p)*(s-a)/(b-a)}return COURBE[COURBE.length-1][1]};
 function table(p){if(CT[p])return CT[p];const a=[0];for(let s=0;s<100;s++)a.push(a[s]+CAP/100/Math.min(p*.95,kw(s+.5))*60);return CT[p]=a}
+/* batterie froide : a moins de 30 min du depart, un tiers de temps de charge en plus (une seule mesure reelle : 48 kW au lieu de 64 a 62 %, 14 degres dehors) */
+const froid=t=>t<30?4/3:1;
 const dist=(a,b)=>{const c=Math.cos((a[1]+b[1])*Math.PI/360);return Math.hypot((a[0]-b[0])*111.32*c,(a[1]-b[1])*110.57)};
 const aux=T=>.4+(T<20?.075*(20-T):.05*(T-20));
 /* kWh pour km kilometres a v km/h avec dh metres de denivele, a T degres ; vent de face en km/h (negatif : dans le dos) */
@@ -106,9 +108,9 @@ function note(o,P,mode,peage=0){const{W,pen,plein}=regles(P,mode);return o.t*W[1
 /* Trajet reel plus long que prevu (T : un {km,min} par troncon entre arrets) : ajoute les kilometres, la charge et le temps qui manquent. Faux si la batterie ou le secours ne suivent plus */
 function ajuste(o,X,P,T){const S=o.stops,h=100/CAP;let retard=0,pris=null;const plus=(q,m)=>{const a=Math.max(q.rep||0,q.m+5);q.m+=m;retard+=Math.max(q.rep||0,q.m+5)-a};
  for(let n=0;n<=S.length;n++){const q=S[n],a=n?S[n-1].i+1:0,b=q?q.i+1:X.fin,x=Math.max(0,T[n].km-X.k(a,b)),z=x>.5?Math.ceil(X.e(a,b)*h/X.k(a,b)*x):0;
-  if(z&&pris){const ct=table(pris.s.p),d=pris.d+z;if(d>100)return false;const m=ct[d]-ct[pris.d],eu=z/100*CAP*pris.s.eur;pris.d=d;pris.e+=eu;o.e+=eu;plus(pris,m)}
+  if(z&&pris){const ct=table(pris.s.p),d=pris.d+z;if(d>100)return false;const m=(ct[d]-ct[pris.d])*(pris.froid?4/3:1),eu=z/100*CAP*pris.s.eur;pris.d=d;pris.e+=eu;o.e+=eu;plus(pris,m)}
   retard+=Math.max(0,T[n].min-X.t(a,b));
-  if(q){q.at+=retard;if(z&&!pris){const c=X.C[q.i],a2=q.a-z,ct=table(q.s.p);if(a2<Math.max(P.mini,P.secours===2?c.sec+MARGE:P.secours?c.sec1+3:0))return false;const m=ct[q.a]-ct[a2],eu=z/100*CAP*q.s.eur;q.a=a2;q.e+=eu;o.e+=eu;plus(q,m)}pris=q}
+  if(q){q.at+=retard;if(z&&!pris){const c=X.C[q.i],a2=q.a-z,ct=table(q.s.p);if(a2<Math.max(P.mini,P.secours===2?c.sec+MARGE:P.secours?c.sec1+3:0))return false;const m=(ct[q.a]-ct[a2])*(q.froid?4/3:1),eu=z/100*CAP*q.s.eur;q.a=a2;q.e+=eu;o.e+=eu;plus(q,m)}pris=q}
   else if(z&&!pris){o.a-=z;if(o.a<P.fin)return false}}
  o.t+=retard;return true}
 /* M : temps (min) et km entre tous les points. Points : 0 depart, 1..n stations, puis etapes, puis arrivee. P.sauf : arrets exclus.
@@ -124,9 +126,9 @@ function solve(M,P,mode){
  for(let i=0;i<n;i++){const s=C[i].s,ct=table(s.p),L=lab[i].flatMap(o=>Object.values(o));if(!L.length)continue;const sorties=[],te=t(i+1,fin),ee=pc(e(i+1,fin));
   for(let j=i+1;j<n;j++){if(C[j].km-C[i].km<8)continue;const x=t(i+1,j+1);if(x<1e8)sorties.push([j,x,pc(e(i+1,j+1))])}
   for(let d=20;d<=P.max;d++){const N=[];
-   for(const l of L){if(d-l.a<5)continue;const m=ct[d]-ct[l.a],eu=(d-l.a)/100*CAP*s.eur,f=l.r<nr&&rep.F[l.r],mange=f&&l.t>=f[0]&&l.t<=f[1]&&rep.ok(i,l.t);
+   for(const l of L){if(d-l.a<5)continue;const m=(ct[d]-ct[l.a])*froid(l.t),eu=(d-l.a)/100*CAP*s.eur,f=l.r<nr&&rep.F[l.r],mange=f&&l.t>=f[0]&&l.t<=f[1]&&rep.ok(i,l.t);
     for(let z=0;z<=(mange?1:0);z++){const w=z?Math.max(rep.dur,m+5):m+5,c=l.c+w*W[1]+eu*W[0]+pen(s)+plein(s,l.t),n=l.r+z;if(!N[n]||c<N[n].c)N[n]={c,t:l.t+w,e:l.e+eu,l,m,eu,z}}}
-   N.forEach((b,n)=>{const prev={i,s,d,a:b.l.a,m:b.m,e:b.eu,at:b.l.t,prev:b.l.prev};if(b.z)prev.rep=rep.dur;
+   N.forEach((b,n)=>{const prev={i,s,d,a:b.l.a,m:b.m,e:b.eu,at:b.l.t,prev:b.l.prev};if(b.z)prev.rep=rep.dur;if(froid(b.l.t)>1)prev.froid=1;
     end(d-ee,b.c+te*W[1],{t:b.t+te,e:b.e,r:n,prev});
     for(const[j,x,q]of sorties)if(d-q>=P.mini)put(j,d-q,b.c+x*W[1],{t:b.t+x,e:b.e,r:n,prev})});
   }}
@@ -196,5 +198,5 @@ function ouvert(h,d,dur=0){if(!h)return null;h=h.trim();const fer=ferie(d);if(h=
   const P=/^[oc]/.test(m[2])?[]:m[2].split(',').map(k=>k.split('-').map(z=>{const[H,M]=z.trim().split(':');return H*60+ +M}));
   if(pH&&fer){T=P;ph=1}else if(mien&&!ph){T=P}vu=1}
  if(!vu||fer&&!ph)return null;if(!T)return false;return T.some(([a,b])=>t0>=a&&t0+dur<=(b<=a?b+1440:b))}
-G.Moteur={get CAP(){return CAP},VEH,vehicule,note,ajuste,ouvert,peages,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
+G.Moteur={froid,get CAP(){return CAP},VEH,vehicule,note,ajuste,ouvert,peages,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
 })(typeof window==='undefined'?globalThis:window);

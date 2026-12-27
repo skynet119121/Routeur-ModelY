@@ -26,8 +26,15 @@ function energie(km,v,dh,T,pluie,vent=0){
  const f=MASSE*9.81*CRR*(pluie?1.12:1)+.5*rho*SCX*w*Math.abs(w),e=(f*km*1000+MASSE*9.81*dh)/3.6e6;
  return(e>0?e/.9*KV:e*.7)+aux(T)*km/v;
 }
-/* Temps OSRM -> temps reel selon la vitesse : cale sur l'IGN (montagne) et ABRP (autoroute), ecart max 7 % sur 8 trajets */
-const facteur=v=>v<=55?1.25:v>=100?.86:1.25-.39*(v-55)/45;
+/* Vitesse reglee sur autoroute : 130 au plus. Vitesse d'OSRM (km/h) -> vitesse reelle.
+   Jusqu'a 72 : cale sur l'IGN (montagne). OSRM donne environ 88 quand la limite est 110, et 104 quand elle est 130 :
+   ces portions prennent la vitesse reglee, sans depasser la limite. Cale sur deux trajets reels chronometres. */
+let VM=130;const vitesse=v=>{VM=Math.max(50,Math.min(130,v||130))};
+const entre=(v,a,b,x,y)=>x+(y-x)*(v-a)/(b-a);
+const reelle=v=>Math.min(VM,v<=55?v/1.25:v<=72?v/(1.25-.39*(v-55)/45):v<87?entre(v,72,87,65.3,110):v<=92?110:v<101?entre(v,92,101,110,130):130);
+const facteur=v=>v>0?v/reelle(v):1.25;
+/* Meme chose pour Valhalla, qui donne de 105 a 112 sur autoroute ; en dessous de 95, sa duree est gardee */
+const facteurV=v=>v>0?v/Math.min(VM,v<=95?v:v<105?entre(v,95,105,95,130):130):1;
 /* Trace OSRM -> points cumules {km,min,kwh,x,y,h} */
 function profil(route,opt){
  const g=route.geometry.coordinates,P=[{x:g[0][0],y:g[0][1],km:0,min:0,brut:0}];let i=1,km=0,min=0,brut=0;
@@ -198,5 +205,5 @@ function ouvert(h,d,dur=0){if(!h)return null;h=h.trim();const fer=ferie(d);if(h=
   const P=/^[oc]/.test(m[2])?[]:m[2].split(',').map(k=>k.split('-').map(z=>{const[H,M]=z.trim().split(':');return H*60+ +M}));
   if(pH&&fer){T=P;ph=1}else if(mien&&!ph){T=P}vu=1}
  if(!vu||fer&&!ph)return null;if(!T)return false;return T.some(([a,b])=>t0>=a&&t0+dur<=(b<=a?b+1440:b))}
-G.Moteur={froid,get CAP(){return CAP},VEH,vehicule,note,ajuste,ouvert,peages,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
+G.Moteur={froid,vitesse,facteurV,get CAP(){return CAP},VEH,vehicule,note,ajuste,ouvert,peages,choixSecours,poserMeteo,poserTrafic,zones,portion,energie,profil,chargerEnergie,corridor,selection,solve,matrice,table,dist,facteur};
 })(typeof window==='undefined'?globalThis:window);

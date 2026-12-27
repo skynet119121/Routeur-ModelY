@@ -77,13 +77,13 @@ function risques(E,L){const o=[],d=L/E.length/2;for(const[n,f]of RISQUES){let c=
 let DER=null;
 $('f').addEventListener('submit',e=>{e.preventDefault();calcule()});
 const lieux=L=>L.map(p=>p.x.toFixed(5)+','+p.y.toFixed(5)).join(';'),pause=t=>new Promise(z=>setTimeout(z,t));
-/* Route de Valhalla (OpenStreetMap, serveur FOSSGIS) qui evite les peages, remise au format d'OSRM ; durees reelles, sans correction */
+/* Route de Valhalla (OpenStreetMap, serveur FOSSGIS) qui evite les peages, remise au format d'OSRM ; durees corrigees sur autoroute par facteurV */
 async function detourne(L,cout){const G=[],legs=[];
  /* 10 points au plus par demande, une demande par seconde */
  for(let u=0;u<L.length-1;u+=9){if(u)await pause(1100);const bout=L.slice(u,u+10),t=(await js('https://valhalla1.openstreetmap.de/route?json='+encodeURIComponent(JSON.stringify({locations:bout.map(p=>({lat:+p.y.toFixed(6),lon:+p.x.toFixed(6)})),costing:'auto',costing_options:{auto:cout},units:'kilometers'})))).trip;
  for(const l of t.legs){const g=[];let i=0,a=0,o=0;const s=l.shape,lit=()=>{let b,z=0,r=0;do{b=s.charCodeAt(i++)-63;r|=(b&31)<<z;z+=5}while(b>=32);return r&1?~(r>>1):r>>1};while(i<s.length){a+=lit();o+=lit();g.push([o/1e6,a/1e6])}
-  const distance=g.slice(1).map((p,k)=>M.dist(g[k],p)*1000),duration=distance.map(()=>0);for(const e of l.maneuvers){let d=0;for(let k=e.begin_shape_index;k<e.end_shape_index;k++)d+=distance[k];const f=d?e.length*1000/d:1;for(let k=e.begin_shape_index;k<e.end_shape_index;k++){duration[k]=d?distance[k]/d*e.time:0;distance[k]*=f}}
-  G.push(...(G.length?g.slice(1):g));legs.push({annotation:{distance,duration},km:l.summary.length,min:l.summary.time/60})}}
+  const distance=g.slice(1).map((p,k)=>M.dist(g[k],p)*1000),duration=distance.map(()=>0);let min=0;for(const e of l.maneuvers){const tps=e.time*M.facteurV(e.time?e.length/e.time*3600:0);min+=tps/60;let d=0;for(let k=e.begin_shape_index;k<e.end_shape_index;k++)d+=distance[k];const f=d?e.length*1000/d:1;for(let k=e.begin_shape_index;k<e.end_shape_index;k++){duration[k]=d?distance[k]/d*tps:0;distance[k]*=f}}
+  G.push(...(G.length?g.slice(1):g));legs.push({annotation:{distance,duration},km:l.summary.length,min})}}
  return{geometry:{coordinates:G},legs,reel:1}}
 /* D : une route possible et tout ce qui en depend. cout : reglage de Valhalla, null pour la route normale */
 const vites=r=>r.legs.flatMap(l=>l.annotation.speed||l.annotation.distance.map((d,k)=>l.annotation.duration[k]?d/l.annotation.duration[k]:0));
@@ -131,14 +131,14 @@ async function pauses(ref,quand,F){const D=ref.D,X=D.X,out=[];
   out.push([Z.nom,o])}
  return out}
 async function calcule(){
- if(encours)return;if(!M.VEH[$('veh').value]){$('veh').focus();return dit('Choisis d\'abord ta voiture, en haut du formulaire.',1)}const veh=M.vehicule($('veh').value),P={};for(const[k,a,b,l]of[['soc',3,100,'Batterie au départ'],['vmax',80,140,'Vitesse'],['mini',3,40,'Minimum à une borne'],['fin',3,85,'Batterie à l\'arrivée'],['val',0,500,'Valeur du temps'],['corr',-40,80,'Correction']]){P[k]=num($(k).value);if(k==='val'&&!$(k).value.trim())continue;if(!(P[k]>=a&&P[k]<=b))return dit(`${l} : entre ${a} et ${b}.`,1)}
+ if(encours)return;if(!M.VEH[$('veh').value]){$('veh').focus();return dit('Choisis d\'abord ta voiture, en haut du formulaire.',1)}const veh=M.vehicule($('veh').value),P={};for(const[k,a,b,l]of[['soc',3,100,'Batterie au départ'],['vmax',80,130,'Vitesse sur autoroute'],['mini',3,40,'Minimum à une borne'],['fin',3,85,'Batterie à l\'arrivée'],['val',0,500,'Valeur du temps'],['corr',-40,80,'Correction']]){P[k]=num($(k).value);if(k==='val'&&!$(k).value.trim())continue;if(!(P[k]>=a&&P[k]<=b))return dit(`${l} : entre ${a} et ${b}.`,1)}
  encours=1;for(const k of['de','via','a'])$('s-'+k).innerHTML='';$('go').disabled=true;$('res').hidden=true;const notes=[];
  try{
   dit('Recherche des adresses…');await pret;const A=await lieu('de'),V=await lieu('via'),Z=await lieu('a');if(!A||!Z){dit('Indique un départ et une arrivée.',1);return}
   const quand=$('quand').value?new Date($('quand').value):new Date();
   dit('Calcul de la route, du relief et de la météo…');const pl=direct().catch(()=>null);
   const pts=[A,V,Z].filter(Boolean),r=await js(`${OSRM}/route/v1/driving/${lieux(pts)}?overview=full&geometries=geojson&annotations=duration,distance`);if(r.code!=='Ok')throw Error('route');
-  const base=await prepare(route(r.routes[0],'',null),pts,quand,P);base.lieux={A,V,Z};const auto=!isFinite(P.val);if(auto)P.val=valeur(base.T.min);
+  M.vitesse(P.vmax);const base=await prepare(route(r.routes[0],'',null),pts,quand,P);base.lieux={A,V,Z};const auto=!isFinite(P.val);if(auto)P.val=valeur(base.T.min);
   dit('Lecture de l\'état des bornes en direct…');const m=await pl;if(!m)notes.push(`État en direct indisponible : relevé du ${new Date(B.maj).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'})}.`);
   const niv=+S.niv;
   /* autres routes : sans peage, et avec moins de barrieres si le temps perdu vaut l'economie */

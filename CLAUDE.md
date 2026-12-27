@@ -44,7 +44,8 @@ Site web qui planifie les trajets en France d'une Tesla (Model Y ou Model 3, au 
 - Base nationale : Electra et Ionity s'y déclarent « accès réservé » et Engie Vianeo « deux-roues », à tort. Ne pas filtrer là-dessus.
 - Tarifs « par défaut : 0.4667€ » ou « 0.4916 » : hors taxes, ajouter 20 %.
 - Tesla, Izivia et d'autres ne déclarent aucune panne : leur 100 % ne prouve rien.
-- Les durées d'OSRM sont trop longues sur autoroute et trop courtes en montagne : la fonction `facteur` les corrige, calée sur l'IGN et ABRP.
+- Les durées d'OSRM sont trop longues sur autoroute et trop courtes en montagne : `facteur` les corrige (IGN pour les petites routes, vitesse réglée par la personne sur autoroute, 130 au plus). `facteurV` fait de même pour Valhalla. Appeler `M.vitesse(P.vmax)` avant tout calcul.
+- La consommation est volontairement un peu prudente à 130 km/h : la personne a choisi de ne pas la baisser.
 - Safari lit mal les dates avec un espace : remplacer l'espace par « T ».
 - Adresses IGN : « Saint-Flour » renvoie d'abord un lieu-dit d'Ardèche. `cherche` fait passer les communes devant.
 - Base nationale : de vieilles fiches (Ionity 2023) portent les coordonnées d'une autre station, et Tesla déclare un code commune bidon (01234). `lieu` dans `collecte.py` écarte les positions contredites.
